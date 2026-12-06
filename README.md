@@ -1,6 +1,6 @@
 <div align="center">
   <img src="icons/icon-128.png" width="92" height="92" alt="osu! Modding Helper icon">
-  <h1>osu! Modding Helper</h1>
+  <h1>osu! Modding &amp; Mapping extension</h1>
   <p>Extra tools for beatmap discussions and modding on osu!web.</p>
   <p>
     <a href="https://github.com/KarinistakenXD/osu-Modding-Helper/releases">Releases</a> ·
@@ -13,27 +13,30 @@
 > [!NOTE]
 > This is an unofficial extension, not a project of the osu! team, BN, or NAT.
 
+**v1.1.4** adds Beatmap Preview on Info and Discussion pages, along with new tools for rechecking modposts and reviews. [Download the extension](https://github.com/KarinistakenXD/osu-Modding-Helper/releases/download/v1.1.4/ModdingHelper-v1.1.4.zip) · [See what changed](CHANGELOG.md)
+
 ## About
 
-I made **osu! Modding Helper** to make the small, repetitive parts of modding on osu!web easier. It adds shortcuts and useful information to beatmap pages, so you don't have to keep switching tabs just to check the Ranking Criteria, copy metadata, or look back through your discussions.
+I made **osu! Modding & Mapping extension** to make the small, repetitive parts of modding on osu!web easier. It adds shortcuts and useful information to beatmap pages, so you don't have to keep switching tabs just to check the Ranking Criteria, copy metadata, or look back through your discussions.
 
 The extension works alongside osu!web's existing editors. Most page tools don't need an account connection; personal discussion history and activity do.
 
 ## Features
 
-- **Discussion editor:** Formatting previews, clickable links and timestamps, attachment previews, and image uploads. Posting is blocked while an upload is still running.
-- **Recent Discussions:** Find your modposts, filter them by type or status, view replies, and mark updates as read or unread.
-- **Modding Activity:** Browse kudosu history, recent modding events, and (for supported usergroups) nominated beatmapsets.
-- **Review image uploads:** Upload images, preview them, and copy the Markdown into osu!web's Review editor.
-- **Ranking Criteria:** Keep relevant RC rules and guidelines open beside the beatmap you're checking.
-- **Metadata and downloads:** Copy Source, Genre/Language, or Tags; export metadata; and access additional download options, including osu!direct.
-- **Settings:** Choose which tools to enable, configure an image host, and optionally connect your osu! account.
+- **Beatmap Preview.** Watch all four rulesets in a movable, resizable window on the beatmap’s Info or Discussion page. The viewer and Info picker follow each other. The preview stays open across discussion tabs, and draft timestamps can open the matching pattern.
+- **Editor tools.** Scrub the timeline, change snap or mania scroll speed, and box-select notes to copy timestamps or object references. Use Standard, Taiko, Catch or Mania snap guides, object timelines and density graphs to inspect a section.
+- **Playback and skins.** Preview available audio, background, video and supported storyboard layers. Change music and effects separately, try mods or slow playback, and choose Default, Karin’s Discussion Skin or a local custom `.osk`. The estimated score and PP are for reference.
+- **Ranking Criteria.** Open the osu!wiki guide beside the discussion. The viewer suggests a difficulty level and shows possible issues when a supported technical check finds one.
+- **Recent Activity and saved threads.** Find your modposts and replies, keep threads for a recheck, and reuse common modpost text.
+- **Discussion and Review tools.** Preview formatting, open linked images in a lightbox, add optional discussion tints, and upload images for discussions or Reviews.
+- **Metadata and downloads.** Copy or export beatmap metadata, and open mirrors or cover art from the download tools.
+- **Settings and tour.** Set viewer sound and display preferences, configure uploads, and find the Beatmap Preview introduction under Show tour.
 
 ## Screenshots
 
 *Screenshots show the v1.1.3 interface.*
 
-### Recent Discussions
+### Recent Activity
 
 A place to find your previous modposts and catch up on replies without searching through individual beatmap pages. Read/unread markers are saved locally and don't affect osu!'s notifications.
 
@@ -91,7 +94,7 @@ Choose the features you want and set up your upload service under **Integrations
 
 The extension is available as a ZIP for manual installation.
 
-1. Download a ZIP from [Releases](https://github.com/KarinistakenXD/osu-Modding-Helper/releases) and extract it.
+1. Download [ModdingHelper-v1.1.4.zip](https://github.com/KarinistakenXD/osu-Modding-Helper/releases/download/v1.1.4/ModdingHelper-v1.1.4.zip) and extract it.
 2. Open `chrome://extensions` in Chrome or another Chromium-based browser.
 3. Enable **Developer mode** and click **Load unpacked**.
 4. Select the extracted folder containing `manifest.json`.
@@ -102,8 +105,6 @@ If you have an older copy installed separately, disable it first to avoid duplic
 ## A few things to know
 
 **Discussion and Review uploads are different.** In normal discussions, uploaded image links are added to the draft. In Reviews, the extension gives you Markdown to copy and paste. It doesn't directly edit osu!web's Review content. Auto-copy is optional, and may replace what's currently on your clipboard.
-
-**osu!direct** uses an `osu://` link to open the beatmapset in an installed osu! client. It may require osu!supporter and a compatible client.
 
 **Connecting your osu! account is optional.** Personal history needs a connection, but the public page tools still work without it. OAuth token exchange uses a third-party Cloudflare Worker, **not an osu!-operated service**. You can review the connection details in **Settings → Integrations**. Never enter your osu! password into the extension.
 
@@ -119,6 +120,10 @@ If uploads fail or get stuck, check the selected host, its credentials, and the 
 
 For bugs or feature requests, [open an issue on GitHub](https://github.com/KarinistakenXD/osu-Modding-Helper/issues). Include the browser and extension version, what you did, and what happened. Screenshots or console errors help too—just don't post API keys or OAuth tokens.
 
+## Development and testing
+
+Earlier versions and parts of the v1.1.4 implementation were developed with AI assistance. Feature direction and release decisions are the maintainer’s. See [Verification](VERIFICATION.md) for the test commands and coverage.
+
 ## License
 
-[GNU Affero General Public License v3.0](LICENCE).
+Extension code uses the [GNU Affero General Public License v3.0](LICENCE). The [legacy textures](assets/default-skin/README.md) and [preview hitsounds](assets/preview-hitsounds/CREDITS.md) are CC BY-NC 4.0. Vendored code includes its own notices.

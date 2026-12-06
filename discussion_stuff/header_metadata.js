@@ -214,7 +214,7 @@ function showAuthWarningToast() {
     
     toast.innerHTML = `
         <div style="font-weight: bold; color: hsl(200, 80%, 65%);">
-            <i class="fas fa-exclamation-circle" style="margin-right: 5px;"></i> Modding Helper
+            <i class="fas fa-exclamation-circle" style="margin-right: 5px;"></i> osu! Modding &amp; Mapping extension
         </div>
         <div style="color: #a39eb5; font-size: 13px;">
             To view full beatmap metadata, please click the <strong>Gear icon</strong> <i class="fas fa-cog"></i> below the discussion box and <strong>Connect your osu! Account</strong>.

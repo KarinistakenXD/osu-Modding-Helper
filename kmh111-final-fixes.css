@@ -12,7 +12,6 @@
 .kmh-post-attachments .kmh-post-attachment-thumb{display:inline-flex;flex:0 0 auto;max-width:76px;max-height:62px;overflow:hidden;align-items:center;justify-content:center;border-radius:3px;border:1px solid hsl(var(--hsl-b2,200,10%,30%))}
 .kmh-post-attachments .kmh-post-attachment-thumb img{display:block!important;max-width:76px!important;max-height:60px!important;width:auto!important;height:auto!important;object-fit:contain}
 .kmh-post-attachments .kmh-more-attachments{font-size:10px;color:hsl(var(--hsl-l1,200,40%,80%));align-self:center}
-.kmh-post-details .kmh-detail-preview img{max-width:min(95%,440px);max-height:400px;object-fit:contain}
 #custom-rc-panel .kmh-rc-secondary-selectors{display:flex;gap:5px;flex-wrap:wrap;padding:4px 8px;background:hsl(var(--hsl-b4,200,10%,20%))}
 #custom-rc-panel .kmh-rc-secondary-selectors label{font-size:10px;flex:1;min-width:115px;color:#ddd}
 #custom-rc-panel .kmh-rc-secondary-selectors select{display:block;width:100%;padding:5px;background:hsl(var(--hsl-b3,200,10%,25%));color:white;border:1px solid hsl(var(--hsl-b2,200,10%,30%));border-radius:4px}

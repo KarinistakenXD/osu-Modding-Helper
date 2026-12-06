@@ -67,6 +67,7 @@
       if(pos<m.index || pos>times.lastIndex)continue;
       const href=timestampUrl(m[0]);
       if(!href)return false;
+      if(window.KmhBeatmapToolkit?.openTimestamp(m[0]))return true;
       const a=document.createElement('a');a.href=href;document.body.append(a);a.click();a.remove();return true;
     }
     return false;
@@ -167,7 +168,7 @@
     const osu = href.startsWith('osu://edit/');
     state.tooltip.replaceChildren();
     const label = create('strong', 'kmh-md-destination-label');
-    label.textContent = osu ? 'Open timestamp in osu! editor' : 'Open link in new tab';
+    label.textContent = osu ? 'Preview pattern · Alt+click to edit timestamp' : 'Open link in new tab';
     const destination = create('span', 'kmh-md-destination-url');
     destination.textContent = href;
     state.tooltip.append(label, destination);
@@ -442,6 +443,14 @@
     const suppressAltOpen = event => {
       if (event.altKey && event.target.closest?.('a.kmh-md-visit')) {
         event.preventDefault(); event.stopPropagation();
+        return;
+      }
+      const timestamp = event.target.closest?.('a.kmh-md-timestamp');
+      if (event.button === 0 && timestamp && window.KmhBeatmapToolkit?.openTimestamp(timestamp.textContent)) {
+        event.preventDefault();
+        event.stopPropagation();
+        field.focus({preventScroll:true});
+        hideDestination(state);
       }
     };
     code.addEventListener('pointerover', overLink);

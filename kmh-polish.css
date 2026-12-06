@@ -20,7 +20,7 @@
 .beatmap-discussion-new .kmh-native-shortcut i{pointer-events:none}
 #mod-helper-settings-modal .kmh-tutorial{margin-top:12px;font-size:12px;background:var(--kmh-recess);border-radius:5px;line-height:1.6;padding:10px 13px}
 #mod-helper-settings-modal .kmh-tutorial summary{cursor:pointer;color:var(--kmh-white);font-weight:700}
-#mod-helper-settings-modal .kmh-tutorial ol{padding-left:22px;margin:9px 0 2px}
+#mod-helper-settings-modal .kmh-tutorial ul{padding-left:22px;margin:9px 0 2px}
 #mod-helper-settings-modal .kmh-tutorial li{margin:6px 0;color:var(--kmh-secondary)}
 .kmh-workspace-overlay .kmh-mod-post-card{display:grid!important;grid-template-columns:53px minmax(0,1fr)!important;gap:10px!important;padding:0!important;border:0!important;background:transparent!important;align-items:stretch}
 .kmh-workspace-overlay .kmh-post-left{display:flex;flex-direction:column;align-items:center;gap:7px;padding:8px 1px}
@@ -38,9 +38,6 @@
 .kmh-workspace-overlay .kmh-unread-badge{display:inline-flex;align-items:center;gap:5px;color:#bce4fa;background:#164b65;border-radius:4px;padding:3px 7px;font-size:10px;font-weight:750}
 .kmh-workspace-overlay .kmh-unread-badge::before{content:'';width:6px;height:6px;background:#68ccf8;border-radius:50%}
 .kmh-workspace-overlay .kmh-nav-unread{margin-left:auto;border-radius:50%;background:#379ad7;color:#fff;min-width:17px;height:17px;text-align:center;font-size:10px;line-height:17px}
-.kmh-workspace-overlay .kmh-detail-preview{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;color:var(--kmh-white);font-size:12px;padding:9px;background:var(--kmh-recess);border-radius:5px;max-height:320px;overflow:auto}
-.kmh-workspace-overlay .kmh-detail-preview p{margin:2px 0 8px;color:var(--kmh-white)}
-.kmh-workspace-overlay .kmh-detail-preview img{display:block;max-width:100%;max-height:180px;object-fit:contain;margin:7px 0;border-radius:3px}
 .kmh-workspace-overlay .kmh-category-toggle[data-type]{border-left:3px solid var(--kmh-discussion-accent,#aaa)}
 .kmh-workspace-overlay .kmh-category-toggle i{color:var(--kmh-discussion-accent,#aaa)}
 .kmh-workspace-overlay .kmh-category-toggle input{accent-color:var(--kmh-discussion-accent,#aaa)}
@@ -51,6 +48,5 @@
 .beatmap-discussion-new .kmh-native-shortcut[data-kmh-open-finder][data-unread]:not([data-unread="0"]){position:relative}
 .beatmap-discussion-new .kmh-native-shortcut[data-kmh-open-finder][data-unread]:not([data-unread="0"])::after{content:'';position:absolute;top:0;right:0;width:9px;height:9px;background:#69cfff;border:2px solid hsl(var(--hsl-b4));border-radius:50%}
 .kmh-workspace-overlay .kmh-nav-unread[hidden]{display:none!important}
-.kmh-workspace-overlay .kmh-post-details>summary{cursor:pointer;padding:6px 0 3px;font-size:11px;font-weight:700;color:var(--kmh-pink)}
 
 #mod-helper-settings-modal .kmh-trust-note{border-left:2px solid var(--kmh-pink);padding-left:10px}

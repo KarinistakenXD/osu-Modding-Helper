@@ -1,6 +1,6 @@
 /* Independent Review attachment workspace.
  * Never observes, edits, intercepts events from, or invokes commands on Slate.
- * Uploads and URLs are staged here; users paste copied Markdown themselves.
+ * Uploaded images are staged here; users paste copied Markdown themselves.
  */
 (() => {
   'use strict';
@@ -25,7 +25,10 @@
       return parsed;
     } catch { return null; }
   };
-  const escapeMarkdownURL = url => url.replace(/\\/g, '%5C').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/</g, '%3C').replace(/>/g, '%3E');
+  const escapeMarkdownURL = url => url.replace(/\\/g, '%5C').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/</g, '%3C').replace(/>/g, '%3E')
+    .replace(/&(?=#(?:[xX][0-9a-fA-F]+|\d+);|[a-zA-Z][a-zA-Z0-9]*;)/g, '\\&');
+  const escapeMarkdownText = text => text.trim().replace(/\s+/g, ' ').replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, '\\$&');
+  const timestampPattern = /^\d{2}:[0-5]\d:\d{3}$/;
   const autoCopyKey = 'kmh-review-autocopy-image-markdown';
   const readAutoCopy = () => { try { return localStorage.getItem(autoCopyKey) !== 'off'; } catch { return true; } };
   const setAutoCopy = value => { try { localStorage.setItem(autoCopyKey, value ? 'on' : 'off'); } catch { /* Optional preference. */ } };
@@ -41,48 +44,56 @@
     let uploading = false, galleryExpanded = false, workspaceOpen = false, deleted = false;
     const uploadedThisBatch = new Set();
     const workspace = make('section', 'kmh-review-workspace');
-    workspace.setAttribute('aria-label', 'Review attachment uploader');
+    workspace.setAttribute('aria-label', 'Review attachments');
+    workspace.setAttribute('data-turbo-temporary', '');
     const header = make('div', 'kmh-review-workspace-head');
     const toggle = make('button', 'kmh-review-workspace-toggle');
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.title = 'Show image uploader';
-    toggle.append(make('i', 'fas fa-images'), make('span', null, 'Image uploads'), make('i', 'fas fa-chevron-down kmh-review-workspace-chevron'));
+    const toggleIcon = make('i', 'fas fa-images');
+    const chevron = make('i', 'fas fa-chevron-down kmh-review-workspace-chevron');
+    toggleIcon.setAttribute('aria-hidden', 'true');
+    chevron.setAttribute('aria-hidden', 'true');
+    toggle.append(toggleIcon, make('span', null, 'Review attachments'), chevron);
     const utility = make('div', 'kmh-review-workspace-secondary');
-    const smallButton = (icon, label, callback) => {
+    const smallButton = (icon, label, callback, text) => {
       const button = make('button', 'kmh-review-workspace-icon');
       button.type = 'button';button.title = label;button.setAttribute('aria-label', label);
       const glyph = make('i', `fas ${icon}`);glyph.setAttribute('aria-hidden', 'true');button.append(glyph);
+      if (text) button.append(make('span', null, text));
       button.addEventListener('click', callback, { signal });
       return button;
     };
     utility.append(
+      smallButton('fa-sticky-note', 'Saved modpost text', event => window.KmhModSnippets?.open(event.currentTarget), 'Saved text'),
       smallButton('fa-book', 'Ranking Criteria', () => window.KmhOpenRC?.()),
-      smallButton('fa-cog', 'Modding Helper settings', () => window.KmhOpenSettings?.())
+      smallButton('fa-cog', 'Extension settings', () => window.KmhOpenSettings?.())
     );
     header.append(toggle, utility);
     const body = make('div', 'kmh-review-workspace-body');body.id = `kmh-review-workspace-body-${Math.random().toString(36).slice(2)}`;body.hidden = true;
     toggle.setAttribute('aria-controls', body.id);
 
     const drop = make('button', 'kmh-review-workspace-drop');
-    drop.type = 'button';drop.title = 'Choose image files or drag them onto this box';
+    drop.type = 'button';
     const dropSymbol = make('i', 'fas fa-cloud-upload-alt');dropSymbol.setAttribute('aria-hidden', 'true');
-    const dropText = make('span', null, 'Drop images here or browse');
+    const dropText = make('span', null, 'Choose images or drop them here');
     drop.append(dropSymbol, dropText);
     const picker = make('input', 'kmh-review-workspace-picker');
     picker.type = 'file';picker.multiple = true;picker.hidden = true;
     picker.accept = 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp,image/apng';
     picker.setAttribute('aria-label', 'Select images for attachment upload');
-    const hint = make('span', 'kmh-review-workspace-hint', 'Images only · upload, then paste the copied Markdown into Review.');
+    const hint = make('span', 'kmh-review-workspace-hint', 'Add a description or timestamp to each image before copying Markdown into your review.');
 
     const actions = make('div', 'kmh-review-workspace-actions');
     const autoLabel = make('label', 'kmh-review-workspace-auto');
     const autoInput = make('input');autoInput.type = 'checkbox';autoInput.checked = readAutoCopy();
-    autoLabel.append(autoInput, make('span', null, 'Auto-copy after upload'));
-    autoLabel.title = 'Replace clipboard text with generated Markdown when a batch finishes. Browser permission may block this.';
-    const markdownButton = make('button', 'kmh-review-workspace-source-copy');markdownButton.type='button';markdownButton.hidden=true;markdownButton.title='Copy all uploaded image Markdown';markdownButton.setAttribute('aria-label','Copy uploaded image Markdown');
-    const clear = make('button', 'kmh-review-workspace-action kmh-review-workspace-action--subtle', 'Clear');clear.type = 'button';clear.disabled = true;
-    actions.append(autoLabel, clear);
+    autoLabel.append(autoInput, make('span', null, 'Copy after upload'));
+    autoLabel.title = 'Copy new image links as Markdown when uploads finish.';
+    const markdownButton = make('button', 'kmh-review-workspace-source-copy');
+    markdownButton.type = 'button';
+    markdownButton.hidden = true;
+    const clear = make('button', 'kmh-review-workspace-action kmh-review-workspace-action--subtle', 'Clear list');clear.type = 'button';clear.disabled = true;
+    actions.append(autoLabel, markdownButton, clear);
 
     const galleryRow = make('div','kmh-review-workspace-gallery-row');
     const gallery = make('div', 'kmh-review-workspace-previews');
@@ -92,11 +103,11 @@
     galleryRow.append(gallery,overflow);
     const source = make('textarea', 'kmh-review-workspace-copy-fallback');
     source.readOnly = true;source.rows = 2;source.hidden = true;
-    source.setAttribute('aria-label', 'Select and copy Markdown if clipboard access is blocked');
+    source.setAttribute('aria-label', 'Markdown to copy');
     const feedback = make('div', 'kmh-review-workspace-feedback');
     feedback.setAttribute('role', 'status');feedback.setAttribute('aria-live', 'polite');
-    const guide = make('div', 'kmh-review-markdown-guide');
-    guide.append(make('strong', null, 'Markdown quick reference'));
+    const guide = make('details', 'kmh-review-markdown-guide');
+    guide.append(make('summary', null, 'Markdown examples'));
     const guideGrid = make('div', 'kmh-review-markdown-grid');
     for (const [label, syntax] of [
       ['Bold', '**text**'], ['Italic', '*text*'], ['Inline code', '`code`'],
@@ -106,8 +117,8 @@
       item.append(make('span', null, label), make('code', null, syntax));
       guideGrid.append(item);
     }
-    guide.append(guideGrid, make('small', null, 'In Reviews, use osu!web’s native text selection controls for bold and italic.'));
-    body.append(drop, picker, hint, galleryRow, markdownButton, actions, source, feedback, guide);
+    guide.append(guideGrid, make('small', null, 'You can also use osu!’s formatting buttons on selected text.'));
+    body.append(drop, picker, hint, galleryRow, actions, source, feedback, guide);
     workspace.append(header, body);
     document.body.append(workspace);
     root.classList.add('kmh-review-workspace-host');
@@ -117,10 +128,8 @@
       feedback.textContent = message;
       feedback.classList.toggle('kmh-review-workspace-error', isError);
     };
-    const valid = () => entries.filter(entry => entry.state === 'ready' && entry.markdown);
-    const markdown = () => valid().map(entry => entry.markdown).join('\n');
+    const valid = () => entries.filter(entry => entry.state === 'ready');
     const safeName = filename => String(filename || 'image').slice(0, 120);
-    const isImage = item => item.type === 'image';
     const cardURL = item => item.href || item.localURL || '';
 
     function position() {
@@ -138,26 +147,78 @@
     root._kmhReviewWorkspacePosition = position;
     const schedulePosition = () => requestAnimationFrame(position);
 
-    async function copyValue(value) {
+    async function copyValue(value, automatic = false) {
       if (!value) return false;
       try {
         if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
         await navigator.clipboard.writeText(value);
         source.hidden = true;
-        setStatus('Copied. Paste into Review with Ctrl+V.');
+        setStatus('Copied. Paste it into your review.');
         return true;
       } catch {
         source.hidden = false;
         source.value = value;
-        source.focus();source.select();
-        setStatus('Clipboard unavailable. Press Ctrl+C to copy the selected Markdown.', true);
+        if (automatic) {
+          setStatus('Couldn’t copy automatically. Select and copy the Markdown above.', true);
+        } else {
+          source.focus();source.select();
+          setStatus('Couldn’t copy automatically. Copy the selected Markdown.', true);
+        }
         schedulePosition();
         return false;
       }
     }
 
+    function copyEvidence(items) {
+      const invalid = items.find(entry => entry.timestamp.trim() && !timestampPattern.test(entry.timestamp.trim()));
+      if (invalid) {
+        if (entries.indexOf(invalid) >= 5) galleryExpanded = true;
+        render();
+        invalid.timestampField.setAttribute('aria-invalid', 'true');
+        invalid.timestampField.focus();
+        setStatus('Use MM:SS:mmm for the timestamp, or leave it blank.', true);
+        return;
+      }
+      const value = items.map(entry => {
+        const caption = [entry.timestamp.trim(), escapeMarkdownText(entry.description)].filter(Boolean).join(' — ');
+        return [caption, entry.markdown].filter(Boolean).join('\n');
+      }).join('\n\n');
+      copyValue(value);
+    }
+
+    function evidenceField(entry, key, label, placeholder, maxLength) {
+      const container = make('label', 'kmh-review-evidence-field');
+      const input = make('input');
+      input.type = 'text';
+      input.value = entry[key];
+      input.placeholder = placeholder;
+      input.maxLength = maxLength;
+      input.setAttribute('aria-label', label + ' for ' + entry.label);
+      input.addEventListener('input', () => {
+        entry[key] = input.value;
+        input.removeAttribute('aria-invalid');
+        source.hidden = true;
+      }, { signal });
+      container.append(make('span', null, label), input);
+      return container;
+    }
+
+    function moveEntry(entry, direction) {
+      const index = entries.indexOf(entry);
+      const next = index + direction;
+      if (next < 0 || next >= entries.length) return;
+      [entries[index], entries[next]] = [entries[next], entry];
+      if (next >= 5) galleryExpanded = true;
+      source.hidden = true;
+      render();
+      const [up, down] = entry.moveButtons;
+      const button = direction < 0 ? up : down;
+      (button.disabled ? (direction < 0 ? down : up) : button).focus();
+      setStatus('Moved ' + entry.label + ' to position ' + (next + 1) + ' of ' + entries.length + '.');
+    }
+
     function createCard(entry) {
-      const card = make('div', 'kmh-review-workspace-card');
+      const card = make('div', 'kmh-review-workspace-card kmh-review-evidence-card');
       const href = cardURL(entry);
       const anchor = make('a', 'kmh-review-workspace-thumb');
       if (entry.state === 'ready' && allowedURL(entry.href)) {
@@ -166,21 +227,35 @@
         anchor.removeAttribute('href');anchor.setAttribute('aria-disabled', 'true');
       }
       anchor.title = entry.state === 'ready' ? entry.href : entry.state === 'failed' ? 'Upload failed' : 'Uploading…';
-      if (isImage(entry) && href) {
+      if (href) {
         const img = make('img');img.src = href;img.alt = entry.label || 'Image';img.referrerPolicy = 'no-referrer';img.loading = 'lazy';
         img.addEventListener('error', () => { anchor.replaceChildren(make('span', 'kmh-review-workspace-broken', 'No preview')); }, {once:true});
         anchor.append(img);
-      } else if (entry.type === 'web' && entry.state === 'ready' && window.KmhLinkPreview?.createFavicon) {
-        anchor.append(window.KmhLinkPreview.createFavicon({ href: entry.href, host: entry.host, origin: entry.origin }));
-      } else anchor.append(make('i', 'fas fa-link'));
-      const label = make('span', 'kmh-review-workspace-caption', entry.label || entry.host || 'Attachment');
+      } else anchor.append(make('i', 'fas fa-image'));
+      const details = make('div', 'kmh-review-evidence-details');
+      const header = make('div', 'kmh-review-evidence-header');
+      const label = make('span', 'kmh-review-workspace-caption', entry.label);
       label.title = entry.label || '';
-      card.append(anchor, label);
+      header.append(label);
+      details.append(header);
+      card.append(anchor, details);
       if (entry.state === 'ready') {
-        const cp = make('button', 'kmh-review-workspace-mini', 'Copy');cp.type = 'button';cp.title = 'Copy this attachment Markdown';
-        cp.addEventListener('click', () => copyValue(entry.markdown), { signal });card.append(cp);
+        entry.moveButtons = [
+          smallButton('fa-arrow-up', 'Move ' + entry.label + ' up', () => moveEntry(entry, -1)),
+          smallButton('fa-arrow-down', 'Move ' + entry.label + ' down', () => moveEntry(entry, 1)),
+        ];
+        const cp = make('button', 'kmh-review-workspace-mini', 'Copy');cp.type = 'button';cp.setAttribute('aria-label', `Copy Markdown for ${entry.label}`);
+        cp.addEventListener('click', () => copyEvidence([entry]), { signal });
+        header.append(...entry.moveButtons, cp);
+        const fields = make('div', 'kmh-review-evidence-fields');
+        const description = evidenceField(entry, 'description', 'Description', 'What does this show?', 200);
+        const timestamp = evidenceField(entry, 'timestamp', 'osu! timestamp', '00:12:345', 16);
+        entry.timestampField = timestamp.lastElementChild;
+        entry.timestampField.spellcheck = false;
+        fields.append(description, timestamp);
+        details.append(fields);
       } else {
-        card.append(make('span','kmh-review-workspace-state',entry.state === 'failed' ? 'Failed' : 'Uploading'));
+        header.append(make('span','kmh-review-workspace-state',entry.state === 'failed' ? 'Failed' : 'Uploading'));
       }
       const remove = make('button', 'kmh-review-workspace-remove', '×');remove.type = 'button';
       remove.title = 'Remove prepared attachment';remove.setAttribute('aria-label',`Remove ${entry.label || 'attachment'}`);
@@ -188,31 +263,44 @@
         entry.removed = true;
         const index = entries.indexOf(entry);if (index >= 0) entries.splice(index, 1);
         if (entry.localURL) URL.revokeObjectURL(entry.localURL);
+        source.hidden = true;
+        card.remove();
         render();
       }, { signal });
-      card.append(remove);
+      header.append(remove);
       return card;
     }
 
     function render() {
       if (deleted) return;
-      gallery.replaceChildren();
-      if (!entries.length) {
-        gallery.append(make('span','kmh-review-workspace-placeholder','Uploaded images and added links appear here.'));
-      } else {
-        const count = galleryExpanded ? entries.length : Math.min(entries.length, 5);
-        for (let i = 0;i < count;i++) gallery.append(createCard(entries[i]));
+      galleryRow.hidden = !entries.length;
+      const count = galleryExpanded ? entries.length : Math.min(entries.length, 5);
+      // Keep ready cards mounted while other uploads finish so typing and focus survive.
+      for (let i = 0; i < count; i++) {
+        const entry = entries[i];
+        if (entry.cardState !== entry.state) {
+          const next = createCard(entry);
+          entry.card?.replaceWith(next);
+          entry.card = next;
+          entry.cardState = entry.state;
+        }
+        if (gallery.children[i] !== entry.card) gallery.insertBefore(entry.card, gallery.children[i] || null);
+        if (entry.moveButtons) {
+          entry.moveButtons[0].disabled = i === 0;
+          entry.moveButtons[1].disabled = i === entries.length - 1;
+        }
+      }
+      while (gallery.children.length > count) gallery.lastElementChild.remove();
+      if (entries.length) {
         overflow.hidden = entries.length <= 5;
-        overflow.textContent = galleryExpanded ? 'Less' : `+${entries.length - 5}`;overflow.setAttribute('aria-expanded',String(galleryExpanded));
+        overflow.textContent = galleryExpanded ? 'Show less' : `${entries.length - 5} more`;overflow.setAttribute('aria-expanded',String(galleryExpanded));
         overflow.title = galleryExpanded ? 'Collapse gallery' : 'Show all attachments';
       }
       if (!entries.length) overflow.hidden = true;
-      const current = markdown();
-      markdownButton.hidden = !current;
-      markdownButton.textContent = current ? `Copy Markdown · ${current}` : '';
-      if (source.value !== current) {source.value = current; source.hidden = true;}
+      const ready = valid().length;
+      markdownButton.hidden = !ready;
+      markdownButton.textContent = ready > 1 ? `Copy Markdown (${ready})` : 'Copy Markdown';
       clear.disabled = !entries.length;
-      drop.classList.toggle('is-uploading', uploading);
       schedulePosition();
     }
 
@@ -221,9 +309,9 @@
       const entry = uploadQueue.shift();
       if (!entry) {
         if (autoInput.checked && uploadedThisBatch.size) {
-          const fresh = [...uploadedThisBatch].filter(entry => !entry.removed && entry.state === 'ready');
+          const fresh = valid().filter(entry => uploadedThisBatch.has(entry));
           uploadedThisBatch.clear();
-          if (fresh.length) await copyValue(fresh.map(entry => entry.markdown).join('\n'));
+          if (fresh.length) await copyValue(fresh.map(entry => entry.markdown).join('\n'), true);
         } else uploadedThisBatch.clear();
         render();return;
       }
@@ -232,19 +320,20 @@
         entry.state = 'failed';setStatus('Review uploader unavailable; reload the extension.',true);render();uploadNext();return;
       }
       uploading = true;entry.state = 'uploading';render();
-      setStatus(`Uploading ${entry.label}… (${uploadQueue.length} queued)`);
+      setStatus(`Uploading ${entry.label}…`);
       try {
         window.KmhReviewUpload.upload(entry.file, result => {
           if (result?.pending) return;
           uploading = false;
           if (!deleted && !entry.removed) {
-            if (result?.error || !allowedURL(result?.url || '')) {
+            const href = allowedURL(result?.url || '');
+            if (result?.error || !href) {
               entry.state = 'failed';setStatus(result?.error || 'Upload did not return a usable link.',true);
             } else {
               entry.state = 'ready';entry.href = result.url;
-              entry.markdown = `![](${escapeMarkdownURL(result.url)})`;
+              entry.markdown = '![](' + escapeMarkdownURL(href.href) + ')';
               uploadedThisBatch.add(entry);
-              setStatus(`${entry.label} uploaded. ${uploadQueue.length} remaining.`);
+              setStatus(`Uploaded ${entry.label}.`);
             }
             if (entry.localURL) {URL.revokeObjectURL(entry.localURL);entry.localURL = '';}
           }
@@ -257,11 +346,11 @@
     function addFiles(files) {
       const incoming = [...(files || [])];
       const images = incoming.filter(file => /^image\//i.test(file.type));
-      if (!images.length) {setStatus('Drop image files onto the uploader, not the Review editor.',true);return;}
+      if (!images.length) {setStatus('Choose an image file to upload.',true);return;}
       if (images.length !== incoming.length) setStatus('Non-image files were skipped.');
       // Prevent unexpectedly huge batches from consuming excessive memory.
       for (const file of images.slice(0, 20)) {
-        const entry = {state:'queued',type:'image',label:safeName(file.name),file,removed:false,localURL:URL.createObjectURL(file)};
+        const entry = {state:'queued',label:safeName(file.name),file,removed:false,localURL:URL.createObjectURL(file),description:'',timestamp:''};
         entries.push(entry);uploadQueue.push(entry);
       }
       if (images.length > 20) setStatus('Limited to 20 images per batch.');
@@ -271,16 +360,15 @@
     toggle.addEventListener('click', () => {
       workspaceOpen = !workspaceOpen;body.hidden = !workspaceOpen;
       toggle.setAttribute('aria-expanded', String(workspaceOpen));
-      toggle.title = workspaceOpen ? 'Hide image uploader' : 'Show image uploader';
       workspace.classList.toggle('is-expanded', workspaceOpen);
       schedulePosition();
     }, {signal});
     drop.addEventListener('click', () => picker.click(), {signal});
     picker.addEventListener('change', () => {if (picker.files?.length) addFiles(picker.files);picker.value='';},{signal});
-    autoInput.addEventListener('change', () => {setAutoCopy(autoInput.checked);setStatus(autoInput.checked ? 'New uploads will attempt to replace clipboard contents.' : 'Automatic copying disabled. Use Copy Markdown when ready.');}, {signal});
-    markdownButton.addEventListener('click', () => copyValue(markdown()),{signal});
+    autoInput.addEventListener('change', () => setAutoCopy(autoInput.checked), {signal});
+    markdownButton.addEventListener('click', () => copyEvidence(valid()),{signal});
     overflow.addEventListener('click', () => {galleryExpanded = !galleryExpanded;render();},{signal});
-    clear.addEventListener('click', () => {entries.forEach(e=>{e.removed=true;if(e.localURL)URL.revokeObjectURL(e.localURL);});entries.length=0;uploadQueue.length=0;galleryExpanded=false;render();setStatus('Prepared attachments cleared. Review content was not changed.');},{signal});
+    clear.addEventListener('click', () => {entries.forEach(e=>{e.removed=true;if(e.localURL)URL.revokeObjectURL(e.localURL);});entries.length=0;uploadQueue.length=0;galleryExpanded=false;source.hidden=true;render();setStatus('Attachment list cleared.');},{signal});
 
     // Only uploader-area drops are captured. No listener on the Review editor or page.
     let dragDepth = 0;

@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Karin's osu! Modding Helper",
-  "version": "1.1.3",
+  "name": "osu! Modding & Mapping extension",
+  "version": "1.1.4",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtA6TD364nKPEonrHRZ3onkfLWj+P9QhaxkzNrTTprvpLSr2S0x/l5bK+0yfq8zzGW+WEfnwuYyBB2doSEZepPzol4/2y4uHPgPzKqyO2//2ddUifaA7FLaKPFCDg8NHiQLris/VGf1csYfwzqLmcYKn6r9WTkmFBSINEV7xtZPhoi8/9qpTBMPIYQdRMzqZyJPB/VOPtfg1F1NvTmkAgGEKGCWC0WR2+jBkkFaq1zSyrsYexxuzWrStjzZKjQvtmux1u/fn7/jnkVzQ7LqrWFGkwcMfj+R1uwCUGA9KDBtrJkT7oUtE0h6IRHQkcPLR9E/ENbn0B3IV3jsUtT7JEoQIDAQAB",
   "action": {
+    "default_title": "osu! Modding & Mapping extension",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -14,7 +15,7 @@
       "128": "icons/icon-128.png"
     }
   },
-  "description": "osu! Modding Helper: modding discussions, native Review helpers, attachments, Ranking Criteria and metadata.",
+  "description": "Beatmap previews, mapping tools, Ranking Criteria and discussion helpers for osu!web.",
   "permissions": [
     "storage",
     "identity",
@@ -36,13 +37,18 @@
       "osu_api_client.js",
       "upload_limits.js",
       "upload_providers.js",
+      "vendor/rosu-pp.js",
+      "beatmap_performance.js",
       "external_web_handler.js"
     ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
   "content_scripts": [
     {
       "matches": [
-        "*://osu.ppy.sh/beatmapsets/*"
+        "*://osu.ppy.sh/*"
       ],
       "css": [
         "discussion_styles.css",
@@ -65,7 +71,13 @@
         "kmh111-r6-fixes.css",
         "kmh111-r7-account.css",
         "kmh-v112.css",
-        "kmh-ui-feedback.css"
+        "kmh-ui-feedback.css",
+        "discussion_appearance.css",
+        "saved_threads.css",
+        "mod_snippets.css",
+        "review_evidence.css",
+        "nearby_search.css",
+        "beatmap_toolkit.css"
       ],
       "js": [
         "discussion_stuff/kmh111_popovers.js",
@@ -74,6 +86,19 @@
         "discussion_stuff/header_metadata.js",
         "discussion_stuff/markdown_overlay.js",
         "discussion_stuff/link_preview.js",
+        "discussion_stuff/discussion_appearance.js",
+        "upload_preferences.js",
+        "runtime_read.js",
+        "discussion_stuff/saved_threads.js",
+        "discussion_stuff/beatmap_file.js",
+        "vendor/replayviewer.js",
+        "discussion_stuff/editor_transport.js",
+        "discussion_stuff/criteria_checks.js",
+        "discussion_stuff/beatmap_player.js",
+        "discussion_stuff/preview_window.js",
+        "discussion_stuff/beatmap_toolkit.js",
+        "discussion_stuff/mod_snippets.js",
+        "discussion_stuff/settings_dialog.js",
         "discussion_stuff/toolbar_injector.js",
         "upload_limits.js",
         "discussion_stuff/image_uploader.js",
@@ -83,6 +108,7 @@
         "discussion_stuff/review_tools.js",
         "discussion_stuff/onboarding_tour.js",
         "discussion_stuff/account_notice.js",
+        "discussion_stuff/ui_motion.js",
         "discussion_stuff/main.js",
         "discussion_stuff/v111_download.js",
         "discussion_stuff/v111_ui.js",
@@ -115,7 +141,9 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "_favicon/*"
+        "_favicon/*",
+        "assets/default-skin/*",
+        "assets/preview-hitsounds/*"
       ],
       "matches": [
         "*://osu.ppy.sh/*"

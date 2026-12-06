@@ -1,14 +1,16 @@
 // Compact, actionable entry point. OAuth is never initiated without a click.
 document.addEventListener('DOMContentLoaded', () => {
     const $=id=>document.getElementById(id);
-    const note=$('popup-note'), key=$('sul-key'), save=$('save-btn');
+    $('popup-version').textContent = 'v' + chrome.runtime.getManifest().version;
+    const note=$('popup-note'), save=$('save-btn');
     const auth=$('auth-action'), status=$('connection-status'), explanation=$('connection-description');
     let connected=false;
+    let needsConnectionCheck=false;
     const profileArea=$('popup-account-identity');
     const safeImage=raw=>{try{const u=new URL(String(raw||''));return u.protocol==='https:'&&['osu.ppy.sh','a.ppy.sh','assets.ppy.sh'].includes(u.hostname)?u.href:'';}catch{return '';}};
     function renderProfile(){
-        chrome.runtime.sendMessage({action:'fetchProfile'},response=>{
-            if(chrome.runtime.lastError||response?.error||!response?.data?.id){profileArea.hidden=true;return;}
+        kmhReadRuntime({action:'fetchProfile'},(response, transport)=>{
+            if(transport||response?.error||!response?.data?.id){profileArea.hidden=true;return;}
             const user=response.data,id=String(user.id),name=String(user.username||`User ${id}`);
             profileArea.replaceChildren();profileArea.hidden=false;
             const cover=safeImage(user.cover?.url||user.cover?.custom_url||user.cover_url);
@@ -34,55 +36,63 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const info=text=>{note.textContent=text;};
     function readStatus() {
-        status.textContent='Checking osu! connection…';
-        chrome.runtime.sendMessage({action:'getAuthStatus'}, response=>{
-            if(chrome.runtime.lastError || response?.error){status.textContent='Connection unavailable'; info(chrome.runtime.lastError?.message||response?.error||'Reload extension and retry.');return;}
+        status.textContent='Checking connection…';
+        auth.disabled = true;
+        kmhReadRuntime({action:'getAuthStatus'}, (response, transport)=>{
+            needsConnectionCheck = Boolean(transport || response?.error || !response?.data);
+            if(needsConnectionCheck){
+                status.textContent='Couldn’t check the connection';
+                auth.textContent='Retry connection check';
+                auth.disabled=false;
+                return;
+            }
             connected=!!response?.data?.connected;
             if(connected)renderProfile();else {profileArea.hidden=true;profileArea.replaceChildren();}
             document.body.dataset.connected=String(connected);
-            status.textContent=connected?'osu! account connected':'osu! account not connected';
-            explanation.textContent=connected?'Your discussions and reply tracking are available.':'Some features require an osu! connection. Public tools still work.';
-            auth.textContent=connected?'Disconnect osu! account':'Connect osu! account ↗';
+            status.textContent=connected?'Connected':'Not connected';
+            explanation.hidden=connected;
+            auth.textContent=connected?'Disconnect osu!':'Connect osu!';
             auth.disabled=false;
         });
     }
     auth.addEventListener('click',()=>{
-        if(connected && !confirm('Disconnect osu! from Modding Helper? Local drafts and checkpoints will remain saved.')) return;
+        if (needsConnectionCheck) { readStatus(); return; }
+        if(connected && !confirm('Disconnect your osu! account? Your saved drafts and read markers will stay on this browser.')) return;
         auth.disabled=true;auth.textContent=connected?'Disconnecting…':'Connecting…';
         chrome.runtime.sendMessage({action:connected?'disconnectAuth':'startAuthFlow'},response=>{
-            if(chrome.runtime.lastError || response?.error){info(chrome.runtime.lastError?.message||response?.error||'Connection failed');auth.disabled=false;readStatus();return;}
-            info(connected?'Disconnected.':'Connected. Your workspace is ready.');
+            if(chrome.runtime.lastError || response?.error){info(response?.error || (connected?'Couldn’t disconnect. Try again.':'Couldn’t connect to osu!. Try again.'));auth.disabled=false;readStatus();return;}
+            info('');
             readStatus();
         });
     });
     async function open(action){
+        info('');
+        let tab;
         try {
-            const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-            if(!tab?.id)throw Error('No active browser tab.');
+            [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+            if(!tab?.id)throw Error('No active tab');
             const result=await chrome.tabs.sendMessage(tab.id,{action});
-            if(result?.error)throw Error(result.error);
+            if(result?.error){info(result.error);return;}
+            if(!result?.success) throw Error('No response from this tab');
             window.close();
-        }catch(e){info(`${e.message||'Cannot open workspace'}. Open a beatmap discussion on osu.ppy.sh, reload, then try again.`);}
+        }catch{
+            info(/^https?:\/\/osu\.ppy\.sh\/beatmapsets\/\d+\/discussion(?:[/?#]|$)/.test(tab?.url || '')
+                ? 'Reload this discussion and try again.'
+                : 'Open a beatmap discussion on osu! first.');
+        }
     }
     $('open-workspace').addEventListener('click',()=>open('openPageWorkspace'));
     $('open-discussion-settings').addEventListener('click',()=>open('openPageSettings'));
     $('replay-onboarding')?.addEventListener('click',()=>open('openPageTour'));
-    chrome.storage.local.get(['sulApiKey','catboxUserhash','imgbbApiKey','uploadProvider','uploadLitterboxExpiry'],record=>{
-        key.value=record.sulApiKey||'';
-        $('catbox-key').value=record.catboxUserhash||'';
-        $('imgbb-key').value=record.imgbbApiKey||'';
-        $('upload-provider').value=record.uploadProvider||'smart';
-        $('litterbox-expiry').value=record.uploadLitterboxExpiry||'24h';
+    KmhUploadPreferences.load(document, loaded => {
+        save.disabled = !loaded;
+        if (!loaded) info('Couldn’t load upload settings. Reopen the extension to try again.');
     });
     save.addEventListener('click',()=>{
         save.disabled=true;
-        chrome.storage.local.set({
-            sulApiKey:key.value.trim(),catboxUserhash:$('catbox-key').value.trim(),
-            imgbbApiKey:$('imgbb-key').value.trim(),uploadProvider:$('upload-provider').value,
-            uploadLitterboxExpiry:$('litterbox-expiry').value
-        },()=>{
+        chrome.storage.local.set(KmhUploadPreferences.values(document),()=>{
             save.disabled=false;
-            info(chrome.runtime.lastError?.message||'Hosting preferences saved locally.');
+            info(chrome.runtime.lastError?'Couldn’t save upload settings. Try again.':'Upload settings saved.');
         });
     });
     readStatus();

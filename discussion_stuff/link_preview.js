@@ -11,6 +11,12 @@
   const editorSelector = '.beatmap-discussion-new__message textarea, .beatmap-discussion-new__message [contenteditable="true"], .beatmap-discussion-post__message--editor textarea, .beatmap-discussion-post__message--editor [contenteditable="true"], .beatmap-discussion-post--new-reply textarea, .beatmap-discussion--review textarea, .beatmap-discussion-review textarea, .beatmap-discussion-post--reply textarea';
   const make = (tag, cls, text) => { const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n; };
   const content = field => field ? (field.value ?? field.innerText ?? '') : '';
+  const siteIcons = new Map([
+    ['youtube.com','fab fa-youtube'], ['youtu.be','fab fa-youtube'],
+    ['github.com','fab fa-github'], ['osu.ppy.sh','fas fa-music'],
+    ['nicovideo.jp','fas fa-tv'], ['nico.ms','fas fa-tv']
+  ]);
+  const defaultFavicons = new Map();
 
   function safeUrl(raw) {
     try {const u=new URL(raw);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.href.length<=2400?u:null;}
@@ -68,33 +74,64 @@
     }
     return records;
   }
-  function favicon(item) {
-    const holder=make('span','kmh-attachment-favicon-box');
-    const icon=make('img','kmh-attachment-favicon');
-    icon.alt='';icon.loading='lazy';icon.referrerPolicy='no-referrer';icon.decoding='async';
-    const host=item.host.replace(/^www\./,'');
-    const paths=[];
-    // Chrome MV3 favicon API uses the browser's icon database. Sites may not
-    // expose their favicon at /favicon.ico, and no site HTML is fetched here.
+  function faviconUrl(pageUrl) {
     try {
-      const runtime=globalThis.chrome?.runtime;
-      if(runtime?.getURL && !/Firefox\//.test(navigator.userAgent)){
-        const api=new URL(runtime.getURL('_favicon/'));
-        api.searchParams.set('pageUrl',item.href);
-        api.searchParams.set('size','32');
-        paths.push(api.href);
+      const url = new URL(chrome.runtime.getURL('/_favicon/'));
+      if (url.protocol !== 'chrome-extension:') return null;
+      url.searchParams.set('pageUrl', pageUrl);
+      url.searchParams.set('size', '32');
+      url.searchParams.set('fallbackToHost', '1');
+      return url.href;
+    } catch { return null; }
+  }
+
+  function defaultFavicon() {
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    if (!defaultFavicons.has(dark)) {
+      // Chromium returns a valid default PNG on a cache miss. Compare with
+      // a reserved hostname so a miss can use our built-in site icon.
+      const url = faviconUrl('https://kmh-favicon-fallback.invalid/');
+      const bytes = fetch(url).then(async response => {
+        return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+      }).catch(() => null);
+      defaultFavicons.set(dark, bytes);
+    }
+    return defaultFavicons.get(dark);
+  }
+
+  function favicon(item) {
+    const holder = make('span', 'kmh-attachment-favicon-box');
+    const host = item.host.replace(/^(?:www\.|m\.)/, '');
+    const siteIcon = siteIcons.get(host);
+    holder.setAttribute('aria-hidden', 'true');
+    holder.append(make('i', `kmh-attachment-favicon-fallback ${siteIcon || 'fas fa-globe'}`));
+
+    const url = faviconUrl(item.href);
+    if (!url) return holder;
+    const icon = make('img', 'kmh-attachment-favicon');
+    icon.alt = '';
+    icon.loading = 'lazy';
+    icon.decoding = 'async';
+    icon.dataset.kmhFaviconPending = '';
+    icon.addEventListener('error', () => icon.remove(), { once: true });
+    icon.addEventListener('load', async () => {
+      if (siteIcon) {
+        const fallback = await defaultFavicon();
+        if (fallback) {
+          const response = await fetch(url).catch(() => null);
+          const actual = response?.ok ? await response.arrayBuffer().catch(() => null) : null;
+          if (actual && actual.byteLength === fallback.length &&
+              new Uint8Array(actual).every((byte, index) => byte === fallback[index])) {
+            icon.remove();
+            return;
+          }
+        }
       }
-    } catch { /* Fall back to public paths in unsupported browsers. */ }
-    paths.push(...['/favicon.ico','/favicon.png','/favicon.svg','/apple-touch-icon.png'].map(p=>item.origin+p));
-    let index=0;
-    // The remote favicon often lives at another conventional path. For sites
-    // without one, show a domain monogram (not a dead external-link arrow).
-    icon.addEventListener('error',()=>{
-      if(index<paths.length){icon.src=paths[index++];return;}
-      holder.replaceChildren(make('span','kmh-attachment-favicon-fallback',host.charAt(0).toUpperCase()||'W'));
-    });
-    icon.src=paths[index++];
+      delete icon.dataset.kmhFaviconPending;
+      holder.replaceChildren(icon);
+    }, { once: true });
     holder.append(icon);
+    icon.src = url;
     return holder;
   }
   function visual(item,onImageError){
@@ -113,17 +150,46 @@
     return holder;
   }
   function lightbox(item,focusBack){
-    const backdrop=make('div','kmh-preview-lightbox');
-    backdrop.setAttribute('role','dialog');backdrop.setAttribute('aria-modal','true');
+    const source = safeUrl(item.href);
+    if (!source) return;
+    const backdrop=make('dialog','kmh-preview-lightbox');
     backdrop.setAttribute('aria-label','Image preview');
-    const close=make('button','kmh-preview-lightbox-close','Close ×');close.type='button';
-    const img=make('img');img.src=item.href;img.alt=item.label;img.referrerPolicy='no-referrer';
-    const caption=make('div','kmh-preview-lightbox-caption',item.label);
-    const dismiss=()=>{document.removeEventListener('keydown',onKey);backdrop.remove();overlays.delete(dismiss);focusBack?.focus?.();};
-    const onKey=e=>{if(e.key==='Escape'){e.preventDefault();dismiss();}};
+    const actions=make('div','kmh-preview-lightbox-actions');
+    const close=make('button');close.type='button';
+    const original=make('a');
+    for (const [control,label,icon] of [[original,'Open original','fa-external-link-alt'],[close,'Close image','fa-times']]) {
+      control.title=label;control.setAttribute('aria-label',label);
+      const glyph=make('i','fas '+icon);glyph.setAttribute('aria-hidden','true');control.append(glyph);
+    }
+    original.href=(safeUrl(item.original) || source).href;
+    original.target='_blank';
+    original.rel='noopener noreferrer';
+    const img=make('img');img.src=source.href;img.alt=item.label || '';img.referrerPolicy='no-referrer';
+    const caption=make('div','kmh-preview-lightbox-caption');caption.setAttribute('role','status');
+    img.addEventListener('error',()=>{img.hidden=true;caption.textContent='Couldn’t load this image. Try Open original.';},{once:true});
+    const dismiss=()=>backdrop.close();
+    backdrop.addEventListener('close',()=>{
+      backdrop.remove();overlays.delete(dismiss);
+      focusBack?.focus?.({preventScroll:true});
+    },{once:true});
     close.onclick=dismiss;backdrop.addEventListener('click',e=>{if(e.target===backdrop)dismiss();});
-    backdrop.append(close,img,caption);document.body.append(backdrop);overlays.add(dismiss);document.addEventListener('keydown',onKey);close.focus();
+    actions.append(original,close);
+    backdrop.append(actions,img,caption);document.body.append(backdrop);overlays.add(dismiss);backdrop.showModal();close.focus();
   }
+  const plainClick = event => event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  document.addEventListener('click',event=>{
+    if (!plainClick(event) || !/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname)) return;
+    const link=event.target.closest?.('a[href]');
+    if (!link?.matches('.beatmap-discussions .osu-md--discussions a, a.kmh-post-attachment-thumb, a.kmh-review-workspace-thumb')) return;
+    if (link.closest('[contenteditable]:not([contenteditable="false"]), .beatmap-discussion-post__message--editor')) return;
+    const img=link.querySelector('img:not(.kmh-attachment-favicon)');
+    if (!img) return;
+    const source=safeUrl(img.currentSrc || img.src);
+    if (!source) return;
+    event.preventDefault();
+    event.stopPropagation();
+    lightbox({href:source.href,original:link.href,label:img.alt},link);
+  },true);
   function updateDraft(state,next) {
     const field=state?.field;
     if(!field?.isConnected)return false;
@@ -174,7 +240,7 @@
     a.append(visual(item,()=>a.classList.add('kmh-attachment-tile--failed')));
     a.append(make('span','kmh-attachment-label',item.label));
     if(!isImage)a.append(make('span','kmh-attachment-host',item.host));
-    if(isImage)a.addEventListener('click',e=>{if(a.classList.contains('kmh-attachment-tile--failed'))return;e.preventDefault();lightbox(item,a);});
+    if(isImage)a.addEventListener('click',e=>{if(!plainClick(e)||a.classList.contains('kmh-attachment-tile--failed'))return;e.preventDefault();lightbox(item,a);});
     card.append(a);
     if(state){
       const remove=make('button','kmh-attachment-remove');

@@ -1,30 +1,43 @@
 (() => {
-    let accountAuthenticated = false, accountProblem = '', profile = null, panel = null, view = 'mine', discussions = [], cursor = null, allLoaded = false, generation = 0, accountGeneration = 0, context = '';
+    let accountAuthenticated = false, accountProblem = '', profile = null, panel = null, view = 'mine', discussions = [], cursor = null, generation = 0, accountGeneration = 0, context = '';
     let checked = {}, seenMaps = {}, trackedMine = [];
     const stateKey = () => `kmhReviewState:${profile?.id || 'guest'}`;
     const mapData = () => { try { return JSON.parse(document.getElementById('json-beatmapset')?.textContent || '{}'); } catch { return {}; } };
     const currentBeatmap = () => Number(location.pathname.match(/\/discussion\/(\d+)/)?.[1]) || Number(document.querySelector('.beatmap-list__item--current')?.dataset.id) || null;
-    const textOf = editor => editor.tagName === 'TEXTAREA' ? editor.value : editor.innerText || editor.textContent || '';
     const el = (tag, text, className) => { const node = document.createElement(tag); if (text != null) node.textContent = text; if (className) node.className = className; return node; };
     const button = (text, fn, className) => { const node = el('button', text, className); node.type = 'button'; node.onclick = fn; return node; };
     let overlay = null, returnFocus = null;
     const categories = new Set(['problem', 'suggestion', 'hype', 'praise', 'mapper_note']);
     let searchQuery = '', sortMode = 'updated', loadTarget = 50, dateFrom = '', dateTo = ''; 
     const discussionRoute = () => /^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname);
-    function closeWorkspace() { if (!overlay || overlay.hidden) return; overlay.hidden = true; document.body.style.overflow = overlay.kmhPreviousOverflow || ''; returnFocus?.focus(); window.KmhSyncQuickToggles?.(); }
-    function openWorkspace(id, opener) { if(['followups','map','favourites','drafts'].includes(id))id='mine';if(id==='staff')id='activity';ensurePanel(); if (!overlay || !isModHelperFeatureEnabled('modWorkspace')) return; view = id; returnFocus = opener; if (overlay.hidden) overlay.kmhPreviousOverflow = document.body.style.overflow; overlay.hidden = false; document.body.style.overflow = 'hidden'; loadView(false); panel.querySelector('[data-close]').focus(); window.KmhSyncQuickToggles?.(); }
+    function closeWorkspace() { if (!overlay || overlay.hidden) return; closeThread(false); overlay.hidden = true; document.body.style.overflow = overlay.kmhPreviousOverflow || ''; returnFocus?.focus(); window.KmhSyncQuickToggles?.(); }
+    function openWorkspace(id, opener) {
+        if (!isModHelperFeatureEnabled('modWorkspace')) return false;
+        ensurePanel();
+        if (!overlay?.isConnected) return false;
+        closeThread(false);
+        view = id === 'saved' || id === 'activity' || id === 'mine' ? id : id === 'staff' ? 'activity' : 'mine';
+        returnFocus = opener;
+        if (overlay.hidden) overlay.kmhPreviousOverflow = document.body.style.overflow;
+        overlay.hidden = false;
+        document.body.style.overflow = 'hidden';
+        loadView(false);
+        panel.querySelector('[data-close]').focus();
+        window.KmhSyncQuickToggles?.();
+        return true;
+    }
     const readActions = new Set(['getAuthStatus', 'fetchProfile', 'fetchDiscussions', 'fetchDiscussionPosts', 'fetchFavourites', 'fetchKudosuHistory', 'fetchNominatedSets', 'fetchPublicUser', 'fetchBeatmapsetEvents', 'fetchBeatmapsetEventsForSet']);
-    const request = (message, retried = false) => new Promise((resolve, reject) => {
-        try { chrome.runtime.sendMessage(message, response => {
-            const transport = chrome.runtime.lastError?.message;
-            if (transport && !retried && readActions.has(message.action) && /message port closed|receiving end does not exist|message channel closed/i.test(transport)) {
-                setTimeout(() => request(message, true).then(resolve, reject), 150); return;
-            }
-            if (transport) reject(new Error('Extension connection interrupted. Reload the extension and this osu! tab, then try Refresh.'));
+    const request = message => new Promise((resolve, reject) => {
+        const receive = (response, transport) => {
+            if (transport) reject(new Error(/context invalidated/i.test(transport) ? 'Reload this osu! tab to reconnect the extension.' : 'Connection interrupted. Try Refresh.'));
             else if (response?.error) reject(new Error(response.error));
-            else if (!response) reject(new Error('No response from the extension. Reload the extension and this osu! tab.'));
+            else if (!response) reject(new Error('No response from the extension. Try Refresh.'));
             else resolve(response.data);
-        }); } catch { reject(new Error('Extension was updated or disconnected. Reload this osu! tab.')); }
+        };
+        if (readActions.has(message.action)) { kmhReadRuntime(message, receive); return; }
+        try {
+            chrome.runtime.sendMessage(message, response => receive(response, chrome.runtime.lastError?.message));
+        } catch (error) { receive(null, error.message); }
     });
     const messageOf = discussion => discussion.starting_post?.message || discussion.posts?.[0]?.message || '(Discussion text unavailable)';
     const linkFor = d => `https://osu.ppy.sh/beatmapsets/${d.beatmapset_id}/discussion/${d.beatmap_id || '-'}/${d.timestamp != null ? 'timeline' : 'generalAll'}#/${d.id}`;
@@ -102,7 +115,7 @@
         const n=rows.filter(item=>activityKind(item)).length;
         document.querySelectorAll('[data-kmh-open-finder]').forEach(entry=>{
             entry.dataset.unread=String(n);
-            entry.title=n ? `Recent Discussions · ${n} new follow-ups` : 'Recent Discussions';
+            entry.title=n ? `Recent Activity · ${n} new follow-ups` : 'Recent Activity';
             entry.setAttribute('aria-label',entry.title);
         });
         if(panel) {
@@ -140,7 +153,6 @@
         mapper_note:{label:'Note',icon:'fas fa-sticky-note',color:'hsl(var(--hsl-purple-1,255,100%,70%))'}
     };
     const icon = name => el('i',null,name);
-    const formattedDate=value=>dateStamp(value)?new Date(value).toLocaleDateString():'';
     const relativeDate = value => {
         const millis = dateStamp(value); if (!millis) return '';
         const elapsed = Math.max(0, Date.now()-millis);
@@ -150,37 +162,6 @@
         const amount = Math.floor(elapsed/current[1]);
         return `${amount} ${current[0]}${amount===1?'':'s'} ago`;
     };
-    const timestampRegex = /(?:^|[^\d:])(\d{2,3}:[0-5]\d:[0-9]{3})(?:\s*\(([-0-9|,\s]+)\))?/g;
-    function timestampsFrom(text) {
-        const found = [], unique = new Set();
-        for(const match of String(text).matchAll(timestampRegex)) {
-            const display=match[1];
-            const target=display + (match[2] ? ` (${match[2].trim()})` : '');
-            if(unique.has(target)) continue;
-            unique.add(target); found.push({display,target});
-            if(found.length===8)break;
-        }
-        return found;
-    }
-    function buildTimestamps(text) {
-        const values = timestampsFrom(text); if(!values.length)return null;
-        const box=el('div',null,'kmh-timestamp-block');
-        const label=el('span',null,'kmh-timestamp-label');label.append(icon('far fa-clock'),document.createTextNode(' TIMESTAMPS'));
-        box.append(label);
-        for(const stamp of values){
-            const chip=el('a',stamp.display,'kmh-timestamp-chip');
-            chip.href=`osu://edit/${stamp.target}`;
-            chip.title=`Open ${stamp.target} in the osu! editor (requires a locally installed osu! client)`;
-            chip.setAttribute('aria-label',`Open timestamp ${stamp.target} in osu! editor`);
-            const openIcon=icon('fas fa-external-link-alt');openIcon.setAttribute('aria-hidden','true');chip.append(openIcon);
-            box.append(chip);
-        }
-        const copy=button('Copy',async()=>{
-            try { await navigator.clipboard.writeText(values.map(v=>v.target).join(' '));copy.textContent='Copied!';setTimeout(()=>{if(copy.isConnected)copy.textContent='Copy';},1500); }
-            catch {copy.textContent='Clipboard unavailable';}
-        },'kmh-timestamp-copy');copy.title='Copy all displayed timestamps and note selections';box.append(copy);
-        return box;
-    }
     function appendFormattedText(root,text) {
         let isBold=false,isItalic=false;
         // Text nodes are always assigned using textContent. This is a limited
@@ -223,29 +204,6 @@
             appendInline(fragment);
         }
     }
-    function fullPost(item) {
-        const details=el('details',null,'kmh-post-details');
-        details.append(el('summary','Read full post','kmh-detail-toggle'));
-        const preview=el('div',null,'kmh-detail-preview');
-        const raw=String(messageOf(item));
-        const imagePattern=/(?:\[img\]([^\[\]\s]+)\[\/img\]|!\[[^\]]*\]\((https?:\/\/[^\s)]+)\))/gi;
-        let last=0, match;
-        while((match=imagePattern.exec(raw))!==null){
-            if(match.index>last){const paragraph=el('p');appendFormattedText(paragraph,raw.slice(last,match.index));preview.append(paragraph);}
-            try {
-                const url=new URL(match[1] || match[2]);
-                if(url.protocol==='https:' && ['http:','https:'].includes(url.protocol)) {
-                    const img=el('img');img.loading='lazy';img.alt='Attached image';img.src=url.href;img.referrerPolicy='no-referrer';
-                    preview.append(img);
-                } else preview.append(el('span','[image]'));
-            }catch{preview.append(el('span','[image]'));}
-            last=imagePattern.lastIndex;
-            if(last>50000)break;
-        }
-        if(last<raw.length){const paragraph=el('p');appendFormattedText(paragraph,raw.slice(last,last+15000));preview.append(paragraph);}
-        details.append(preview);return details;
-    }
-
     function postAttachmentImages(raw) {
         if (typeof raw !== 'string' || !raw) return [];
         const out=[],used=new Set();
@@ -294,9 +252,9 @@
         shell.style.removeProperty('--kmh-cover-image');
         const hosts=new Set(['assets.ppy.sh','osu.ppy.sh','a.ppy.sh']);
         if (!profile) {
-            account.append(el('strong', accountAuthenticated ? 'osu! session connected' : 'Connect osu! to unlock your modding workspace','kmh-onboarding-title'),
-              el('div', accountAuthenticated ? 'Your account is authorized, but profile data could not be loaded.' : 'Read your discussions and recent replies. Ranking Criteria works without connecting.','kmh-onboarding-desc'),
-              el('small', accountProblem || (accountAuthenticated ? 'Use Refresh to retry the osu! API request.' : 'Authentication uses the configured third-party token exchange proxy. Connect only if you trust it.'),'kmh-onboarding-note'));
+            account.append(el('strong', accountAuthenticated ? 'Couldn’t load your profile' : 'Connect your osu! account','kmh-onboarding-title'),
+              el('div', accountAuthenticated ? 'Select Refresh to try again.' : 'See your modposts and replies.','kmh-onboarding-desc'),
+              el('small', accountProblem || (accountAuthenticated ? '' : 'Login uses a third-party proxy. Connect only if you trust it.'),'kmh-onboarding-note'));
         } else {
             const cover=imageUrl(profile.cover?.url||profile.cover?.custom_url||profile.cover_url,hosts);
             if(cover)shell.style.setProperty('--kmh-cover-image',`url(${JSON.stringify(cover)})`);
@@ -339,7 +297,7 @@
 
     }
     async function connect() {
-        if(accountAuthenticated && !confirm('Disconnect osu! from Modding Helper? Your local read markers will be kept.'))return;
+        if(accountAuthenticated && !confirm('Disconnect your osu! account? Your local read markers will be kept.'))return;
         const control = panel.querySelector('[data-connect]'); control.disabled = true;
         try { await request({ action: accountAuthenticated ? 'disconnectAuth' : 'startAuthFlow' }); window.dispatchEvent(new CustomEvent('mod-helper-osu-auth-changed')); }
         catch (error) { panel.querySelector('[data-results]').textContent = error.message; }
@@ -489,6 +447,146 @@
         const username=safeUserName(users,post.user_id);
         return username?`${action} by ${username}`:action;
     };
+    let threadOpener, listScrollTop = 0;
+    function closeThread(restoreFocus = true) {
+        const detail = panel?.querySelector('#kmh-thread-detail');
+        if (!detail || detail.hidden) return;
+        detail.hidden = true;
+        detail.replaceChildren();
+        delete detail.dataset.discussionId;
+        threadOpener?.setAttribute('aria-expanded', 'false');
+        panel.classList.remove('kmh-thread-detail-open');
+        const list = panel.querySelector('.kmh-workspace-scroll');
+        if (matchMedia('(max-width: 1049px)').matches) list.scrollTop = listScrollTop;
+        if (restoreFocus) (threadOpener?.isConnected ? threadOpener : panel.querySelector('[data-view="' + view + '"]'))?.focus({ preventScroll: true });
+        threadOpener = null;
+    }
+    function bookmarkButton(entry) {
+        const label = window.KmhSavedThreads.get(entry.id) ? 'Saved' : 'Save for recheck';
+        const control = button(label, () => window.KmhSavedThreads.open(entry), 'kmh-outline-button kmh-workspace-bookmark');
+        control.dataset.kmhBookmarkId = String(entry.id);
+        return control;
+    }
+    function drawSavedThreads() {
+        const results = panel.querySelector('[data-results]');
+        const saved = (window.KmhSavedThreads?.list() || []).sort((a, b) => b.savedAt - a.savedAt);
+        panel.querySelector('[data-counts]').replaceChildren();
+        panel.querySelector('[data-coverage]').textContent = saved.length ? saved.length + (saved.length === 1 ? ' saved thread' : ' saved threads') : '';
+        results.replaceChildren();
+        if (!saved.length) {
+            results.append(el('p', 'Use Save for recheck on a discussion to keep its link and a private note.', 'kmh-empty-state'));
+            return;
+        }
+        const groups = new Map();
+        for (const entry of saved) {
+            if (!groups.has(entry.setId)) {
+                const group = el('div', null, 'kmh-saved-group');
+                groups.set(entry.setId, group);
+                results.append(group);
+            }
+            groups.get(entry.setId).append(renderDiscussionCard({
+                id: entry.id,
+                beatmapset_id: entry.setId,
+                beatmapset: { title: entry.map },
+                message_type: entry.type,
+                resolved: entry.resolved,
+            }, entry));
+        }
+    }
+    function showThread(discussion, opener, savedEntry) {
+        const detail = panel.querySelector('#kmh-thread-detail');
+        const set = discussion?.beatmapset || discussion?.beatmap?.beatmapset || {};
+        const entry = savedEntry || window.KmhSavedThreads?.fromDiscussion(discussion, linkFor(discussion), set);
+        const id = Number(savedEntry?.id || discussion.id);
+        detail.dataset.discussionId = String(id);
+        if (detail.hidden) listScrollTop = panel.querySelector('.kmh-workspace-scroll').scrollTop;
+        threadOpener?.setAttribute('aria-expanded', 'false');
+        threadOpener = opener;
+        opener.setAttribute('aria-expanded', 'true');
+        const back = button('Back to list', () => closeThread(), 'kmh-outline-button');
+        const heading = el('h4', entry?.map || set.title || 'Discussion');
+        const controls = el('div', null, 'kmh-thread-controls');
+        const link = el('a', 'Open discussion');
+        link.href = entry?.url || linkFor(discussion);
+        controls.append(back, link);
+        if (entry) controls.append(bookmarkButton(entry));
+        const original = el('div', null, 'kmh-thread-original');
+        if (entry) {
+            const context = [entry.difficulty, window.KmhSavedThreads.timestamp(entry.timestamp)].filter(Boolean).join(' · ');
+            if (context) original.append(el('p', context, 'kmh-bookmark-note'));
+        }
+        nativeMessage(original, savedEntry?.excerpt || (discussion ? messageOf(discussion) : ''), 1400);
+        const note = entry && window.KmhSavedThreads.get(entry.id)?.note;
+        const noteLine = el('p', note ? 'Private note: ' + note : '', 'kmh-bookmark-note');
+        noteLine.dataset.savedNote = '';
+        noteLine.hidden = !note;
+        original.append(noteLine);
+        const replies = el('div', null, 'kmh-native-thread');
+        const refresh = button('Check for updates', () => { threadCache.delete(id); void loadReplies(); }, 'kmh-outline-button');
+        refresh.hidden = !savedEntry || !profile;
+        controls.append(refresh);
+        detail.replaceChildren(heading, controls, original, el('h5', 'Replies and updates'), replies);
+        detail.hidden = false;
+        detail.scrollTop = 0;
+        panel.classList.add('kmh-thread-detail-open');
+        back.focus({ preventScroll: true });
+
+        async function loadReplies() {
+            if (!profile) {
+                replies.replaceChildren(el('p', 'Connect osu! to load replies here, or open the discussion.'));
+                return;
+            }
+            refresh.disabled = true;
+            replies.replaceChildren(el('p', 'Loading replies…', 'kmh-native-loading'));
+            try {
+                const data = await threadSnapshot(id, savedEntry ? savedEntry.savedAt : currentActivityTime(discussion));
+                if (!replies.isConnected) return;
+                const users = new Map((Array.isArray(data?.users) ? data.users : []).map(user => [Number(user.id), user]));
+                const posts = (Array.isArray(data?.posts) ? data.posts : []).filter(post =>
+                    postIsSystem(post) ? Boolean(systemPostLabel(post, users)) :
+                        discussion ? postIsReply(post, discussion) : post.type === 'reply');
+                posts.sort((a, b) => dateStamp(a.created_at) - dateStamp(b.created_at));
+                replies.replaceChildren();
+                if (!posts.length) replies.append(el('p', 'No replies in the posts loaded.', 'kmh-native-loading'));
+                for (const post of posts) {
+                    const recent = savedEntry && dateStamp(post.created_at) > savedEntry.savedAt;
+                    if (postIsSystem(post)) {
+                        const system = el('div', systemPostLabel(post, users), 'kmh-native-system-event');
+                        if (dateStamp(post.created_at)) {
+                            const time = el('time', relativeDate(post.created_at), 'kmh-native-reply-date');
+                            time.dateTime = post.created_at;
+                            system.append(time);
+                        }
+                        if (recent) system.append(el('small', 'Since you saved this'));
+                        replies.append(system);
+                        continue;
+                    }
+                    const reply = el('div', null, 'kmh-native-reply');
+                    const body = el('div', null, 'kmh-native-reply-content');
+                    nativeMessage(body, post.message, 650);
+                    const gallery = postAttachmentGallery(String(post.message || ''));
+                    if (gallery) body.append(gallery);
+                    const external = nativeExternalPreviews(post.message);
+                    if (external) body.append(external);
+                    if (dateStamp(post.created_at)) {
+                        const time = el('time', relativeDate(post.created_at), 'kmh-native-reply-date');
+                        time.dateTime = post.created_at;
+                        body.append(time);
+                    }
+                    if (recent) body.append(el('small', ' · Since you saved this'));
+                    reply.append(nativeAuthorCard(users.get(Number(post.user_id)), post.user_id, set.user_id), body);
+                    replies.append(reply);
+                }
+                if (data?.cursor_string) replies.append(el('small', 'Showing the latest 50 posts. Open the discussion for older replies.'));
+                if (discussion) await markSeen(discussion);
+            } catch (error) {
+                if (replies.isConnected) replies.textContent = 'Couldn’t load replies. Open the discussion or try again.';
+            } finally {
+                refresh.disabled = false;
+            }
+        }
+        void loadReplies();
+    }
     function setThreadSummary(slot, data, discussion) {
         if (!slot?.isConnected) return;
         slot.replaceChildren();
@@ -519,10 +617,6 @@
             card.__kmhLoadRecent=load;threadObserver.observe(card);
         } else if(threadScheduled<6)load();
     }
-    const shortMessage = discussion => String(messageOf(discussion))
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, '[image]')
-        .replace(/\[([^\]]+)\]\(([^)]*)\)/g, '$1')
-        .replace(/\[[^\]]+\]/g, '').replace(/\s+/g, ' ').trim();
     function drawRows(items) {
         if(threadObserver){threadObserver.disconnect();threadObserver=null;}
         threadScheduled=0;
@@ -548,150 +642,129 @@
         const counts = panel.querySelector('[data-counts]');
         if (counts) {
             counts.replaceChildren();
-            for (const [value,label] of [[items.length,'Loaded discussions'],[unresolved,'Open discussions'],[recheck,'Unread activity']]) {
+            for (const [value,label] of [[items.length,'Loaded'],[unresolved,'Open'],[recheck,'Unread']]) {
                 const tile = el('div', null, 'kmh-summary-tile'); tile.append(el('strong', String(value)), el('span', label)); counts.append(tile);
             }
         }
         updateUnreadBadges(trackedMine);
-        panel.querySelector('[data-coverage]').textContent = `${filtered.length} matching / ${items.length} retrieved · ${allLoaded ? 'No more API pages' : 'More history available'} · Date/search filters apply to retrieved pages only`;
+        panel.querySelector('[data-coverage]').textContent = `Showing ${filtered.length} of ${items.length} loaded discussions`;
         if (!filtered.length) {
             const empty = el('div', null, 'kmh-empty-state');
-            empty.append(el('i', null, 'fas fa-search'), el('strong', items.length ? 'No matching discussions' : 'Nothing to show yet'), el('p', items.length ? 'Try changing the search, category or status filter.' : 'This section has no discussions in the loaded results.'));
+            empty.append(el('strong', items.length ? 'No matches' : 'No discussions yet'), el('p', items.length ? 'Try a different search or change the filters.' : 'Your modposts will appear here when they’re available.'));
             results.append(empty); return;
         }
         let unreadSeparatorShown=false,seenSeparatorShown=false;
         for (const d of filtered) {
             if(sortMode==='updated') {
                 const unread=!!activityKind(d);
-                if(unread && !unreadSeparatorShown){results.append(el('div','NEW UPDATES','kmh-unread-section-label'));unreadSeparatorShown=true;}
-                if(!unread && unreadSeparatorShown && !seenSeparatorShown){results.append(el('div','PREVIOUSLY SEEN','kmh-seen-section-label'));seenSeparatorShown=true;}
+                if(unread && !unreadSeparatorShown){results.append(el('div','Unread updates','kmh-unread-section-label'));unreadSeparatorShown=true;}
+                if(!unread && unreadSeparatorShown && !seenSeparatorShown){results.append(el('div','Earlier discussions','kmh-seen-section-label'));seenSeparatorShown=true;}
             }
-            const row = el('article', null, 'kmh-mod-row kmh-mod-post-card kmh-native-discussion');
-            row.dataset.kmhDiscussionId = String(d.id);
-            const set = d.beatmapset || d.beatmap?.beatmapset || {};
-            const updated = currentActivityTime(d);
-            const fresh = activityKind(d);
-            const accent = typeStyles[d.message_type] || typeStyles.suggestion;
-            row.style.setProperty('--kmh-discussion-accent', accent.color);
-            const canResolve = d.message_type === 'problem' || d.message_type === 'suggestion';
-            row.classList.add(canResolve ? (d.resolved ? 'kmh-thread-resolved' : 'kmh-thread-open') : 'kmh-thread-info');
-            const rail=el('div',null,'kmh-native-event-rail');
-            const eventIcon=icon(accent.icon);eventIcon.title=accent.label;eventIcon.setAttribute('aria-label',accent.label);rail.append(eventIcon);
-            if(canResolve && d.resolved){
-                const resolved=icon('far fa-check-circle kmh-native-resolved-icon');
-                resolved.title='Resolved';resolved.setAttribute('aria-label','Resolved');rail.append(resolved);
+            results.append(renderDiscussionCard(d));
+        }
+    }
+    function renderDiscussionCard(d, saved = null) {
+        const row = el('article', null, 'kmh-mod-row kmh-mod-post-card kmh-native-discussion');
+        row.dataset.kmhDiscussionId = String(d.id);
+        const set = d.beatmapset || d.beatmap?.beatmapset || {};
+        const href = saved?.url || linkFor(d);
+        const updated = !saved && currentActivityTime(d);
+        const fresh = !saved && activityKind(d);
+        const accent = typeStyles[d.message_type] || {label:'Discussion',icon:'fas fa-comment',color:'var(--kmh-secondary)'};
+        row.style.setProperty('--kmh-discussion-accent', accent.color);
+        const canResolve = saved ? typeof saved.resolved === 'boolean' : d.message_type === 'problem' || d.message_type === 'suggestion';
+        row.classList.add(canResolve ? (d.resolved ? 'kmh-thread-resolved' : 'kmh-thread-open') : 'kmh-thread-info');
+        const rail=el('div',null,'kmh-native-event-rail');
+        const eventIcon=icon(accent.icon);eventIcon.title=accent.label;eventIcon.setAttribute('aria-label',accent.label);rail.append(eventIcon);
+        if(canResolve && d.resolved){
+            const resolved=icon('far fa-check-circle kmh-native-resolved-icon');
+            resolved.title='Resolved';resolved.setAttribute('aria-label','Resolved');rail.append(resolved);
+        }
+        const body=el('div',null,'kmh-post-card-content kmh-native-post-shell');
+        const head=el('div',null,'kmh-mod-row-heading kmh-post-top kmh-native-heading');
+        const mapLink=el('a',`${set.artist ? set.artist + ' – ' : ''}${set.title || 'Beatmapset #' + d.beatmapset_id}`,'kmh-native-beatmap-link');
+        mapLink.href = `https://osu.ppy.sh/beatmapsets/${d.beatmapset_id}`;
+        mapLink.target='_blank';mapLink.rel='noopener noreferrer';mapLink.title='Open beatmapset';
+        const mapCover=el('a',null,'kmh-native-map-cover');mapCover.href=`https://osu.ppy.sh/beatmapsets/${d.beatmapset_id}`;
+        mapCover.target='_blank';mapCover.rel='noopener noreferrer';mapCover.title='Open beatmapset';
+        const cover=coverFor(set,d.beatmapset_id);
+        if(cover){const image=el('img');image.src=cover;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
+            image.onerror=()=>{image.remove();mapCover.classList.add('is-empty');};mapCover.append(image);}else mapCover.classList.add('is-empty');
+        const type=el('span',null,'kmh-type-pill');type.append(icon(accent.icon),document.createTextNode(accent.label));
+        head.append(mapCover,type,mapLink);
+        if(canResolve){const label = saved ? (d.resolved ? 'Saved as resolved' : 'Saved as open') : (d.resolved ? 'Resolved' : 'Open');
+            const status=el('span',label,`kmh-status-pill ${d.resolved?'is-resolved':'is-open'}`);head.append(status);}
+        if(fresh)head.append(el('span',fresh,'kmh-unread-badge'));
+        const date=updated||d.created_at;
+        if(date&&dateStamp(date)){
+            const time=el('time',`${updated?'Updated ':'Posted '}${relativeDate(date)}`,'kmh-row-date');
+            time.dateTime=date;time.title=new Date(date).toLocaleString();head.append(time);
+        }
+        const mode=d.beatmap?.mode || set.beatmaps?.find(b=>Number(b.id)===Number(d.beatmap_id))?.mode;
+        if(saved?.difficulty || d.beatmap_id){const diff=el('span',null,'kmh-native-map-diff');
+            if(mode && ['osu','taiko','fruits','mania'].includes(mode)) diff.append(icon(`fal fa-extra-mode-${mode}`));
+            diff.append(document.createTextNode(saved?.difficulty || d.beatmap?.version || 'Difficulty #' + d.beatmap_id));head.append(diff);
+        }
+        const main=el('div',null,'kmh-native-main');
+        const article=el('div',null,'kmh-native-article');
+        if (saved) {
+            const timestamp = window.KmhSavedThreads.timestamp(saved.timestamp);
+            if (timestamp) article.append(el('p', timestamp, 'kmh-bookmark-note'));
+            nativeMessage(article,saved.excerpt,230);
+            if (saved.note) {
+                const note = el('div', null, 'kmh-bookmark-note');
+                note.append(el('strong', 'Private note'), el('p', saved.note));
+                article.append(note);
             }
-            const body=el('div',null,'kmh-post-card-content kmh-native-post-shell');
-            const head=el('div',null,'kmh-mod-row-heading kmh-post-top kmh-native-heading');
-            const mapLink=el('a',`${set.artist ? set.artist + ' – ' : ''}${set.title || 'Beatmapset #' + d.beatmapset_id}`,'kmh-native-beatmap-link');
-            mapLink.href = `https://osu.ppy.sh/beatmapsets/${d.beatmapset_id}`;
-            mapLink.target='_blank';mapLink.rel='noopener noreferrer';mapLink.title='Open beatmapset';
-            const mapCover=el('a',null,'kmh-native-map-cover');mapCover.href=`https://osu.ppy.sh/beatmapsets/${d.beatmapset_id}`;
-            mapCover.target='_blank';mapCover.rel='noopener noreferrer';mapCover.title='Open beatmapset';
-            const cover=coverFor(set,d.beatmapset_id);
-            if(cover){const image=el('img');image.src=cover;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
-                image.onerror=()=>{image.remove();mapCover.classList.add('is-empty');};mapCover.append(image);}else mapCover.classList.add('is-empty');
-            const type=el('span',null,'kmh-type-pill');type.append(icon(accent.icon),document.createTextNode(accent.label));
-            head.append(mapCover,type,mapLink);
-            if(canResolve){const status=el('span',d.resolved?'Resolved':'Open',`kmh-status-pill ${d.resolved?'is-resolved':'is-open'}`);head.append(status);}
-            if(fresh)head.append(el('span',fresh,'kmh-unread-badge'));
-            const date=updated||d.created_at;
-            if(date&&dateStamp(date)){
-                const time=el('time',`${updated?'Updated ':'Posted '}${relativeDate(date)}`,'kmh-row-date');
-                time.dateTime=date;time.title=new Date(date).toLocaleString();head.append(time);
-            }
-            const mode=d.beatmap?.mode || set.beatmaps?.find(b=>Number(b.id)===Number(d.beatmap_id))?.mode;
-            if(d.beatmap_id){const diff=el('span',null,'kmh-native-map-diff');
-                if(mode && ['osu','taiko','fruits','mania'].includes(mode)) diff.append(icon(`fal fa-extra-mode-${mode}`));
-                diff.append(document.createTextNode(d.beatmap?.version || 'Difficulty #' + d.beatmap_id));head.append(diff);
-            }
-            const main=el('div',null,'kmh-native-main');
+        } else {
             const user=d.author || d.user || d.starting_post?.user || null;
             const authorId=Number(d.starting_post?.user_id || d.user_id || user?.id || 0);
-            const author=nativeAuthorCard(user,authorId,set.user_id);
-            const article=el('div',null,'kmh-native-article');
+            main.append(nativeAuthorCard(user,authorId,set.user_id));
             nativeMessage(article,messageOf(d));
             const imageThumb=postAttachmentGallery(messageOf(d));
             if(imageThumb){imageThumb.classList.add('kmh-native-image-attachments');article.append(imageThumb);}
             const external=nativeExternalPreviews(messageOf(d));if(external)article.append(external);
-            const when=d.starting_post?.created_at || d.created_at;
-            const postMeta=el('div',null,'kmh-native-post-meta');
-            if(when && dateStamp(when)){
-                const time=el('time',relativeDate(when));time.dateTime=when;time.title=new Date(when).toLocaleString();postMeta.append(time);
-            }
-            const permalink=button('permalink',async()=>{
-                try{await navigator.clipboard.writeText(linkFor(d));permalink.textContent='copied';setTimeout(()=>{if(permalink.isConnected)permalink.textContent='permalink';},1400);}
-                catch{permalink.textContent='copy unavailable';}
-            },'kmh-native-meta-action');permalink.title='Copy direct discussion link';
-            postMeta.append(permalink);
-            article.append(postMeta);
-            main.append(author,article);
-            const threadSummary=el('div',null,'kmh-thread-summary');threadSummary.hidden=true;
-            const repliesContainer=el('div',null,'kmh-reply-preview kmh-native-thread');repliesContainer.hidden=true;
-            const footer=el('div',null,'kmh-mod-actions kmh-native-post-footer');
-            const repliesButton=button('',async()=>{
-                if(!repliesContainer.hidden){repliesContainer.hidden=true;repliesButton.setAttribute('aria-expanded','false');
-                    repliesButton.querySelector('.btn-osu-big__text-top').textContent='View replies';return;}
-                repliesContainer.hidden=false;repliesButton.setAttribute('aria-expanded','true');
-                repliesButton.querySelector('.btn-osu-big__text-top').textContent='Hide replies';
-                if(repliesContainer.dataset.loaded==='true')return;
-                repliesContainer.replaceChildren(el('p','Loading replies…','kmh-native-loading'));
-                repliesButton.disabled=true;
-                try{
-                    const data=await threadSnapshot(d.id,currentActivityTime(d));
-                    if(!repliesContainer.isConnected)return;
-                    repliesContainer.replaceChildren();setThreadSummary(threadSummary,data,d);
-                    const posts=Array.isArray(data?.posts)?data.posts:[];
-                    const users=new Map((Array.isArray(data?.users)?data.users:[]).map(u=>[Number(u.id),u]));
-                    const replies=posts.filter(p=>postIsSystem(p)||postIsReply(p,d))
-                        .sort((a,b)=>dateStamp(a.created_at)-dateStamp(b.created_at));
-                    if(!replies.length)repliesContainer.append(el('p','No replies in the retrieved posts.','kmh-native-loading'));
-                    for(const post of replies){
-                        if(postIsSystem(post)){
-                            const label=systemPostLabel(post,users);
-                            if(!label)continue; // Do not stringify unknown system payloads.
-                            const system=el('div',null,'kmh-native-system-event');
-                            system.append(icon(post.message.value?'fas fa-check-circle':'fas fa-comment-alt'),el('span',label,'kmh-native-system-label'));
-                            if(dateStamp(post.created_at)){
-                                const time=el('time',relativeDate(post.created_at),'kmh-native-reply-date');
-                                time.dateTime=post.created_at;system.append(time);
-                            }
-                            repliesContainer.append(system);continue;
-                        }
-                        const reply=el('div',null,'kmh-native-reply');
-                        const replyAuthor=nativeAuthorCard(users.get(Number(post.user_id)),post.user_id,set.user_id);
-                        const replyBody=el('div',null,'kmh-native-reply-content');
-                        nativeMessage(replyBody,post.message,650);
-                        const gallery=postAttachmentGallery(String(post.message||''));
-                        if(gallery){gallery.classList.add('kmh-native-image-attachments');replyBody.append(gallery);}
-                        const external=nativeExternalPreviews(post.message);if(external)replyBody.append(external);
-                        if(post.created_at&&dateStamp(post.created_at)){
-                            const t=el('time',relativeDate(post.created_at),'kmh-native-reply-date');t.dateTime=post.created_at;
-                            t.title=new Date(post.created_at).toLocaleString();replyBody.append(t);
-                        }
-                        reply.append(replyAuthor,replyBody);repliesContainer.append(reply);
-                    }
-                    if(data?.cursor_string)repliesContainer.append(el('small','Showing the latest 50 posts. Open on osu!web for older replies.','kmh-native-loading'));
-                    repliesContainer.dataset.loaded='true';await markSeen(d);
-                }catch(error){if(repliesContainer.isConnected)repliesContainer.textContent=`Could not load replies: ${error.message}`;}
-                finally{repliesButton.disabled=false;}
-            },'btn-osu-big kmh-native-respond kmh-native-view-replies');
-            const replyContent=el('span',null,'btn-osu-big__content');
-            const replyLeft=el('span',null,'btn-osu-big__left');
-            replyLeft.append(el('span','View replies','btn-osu-big__text-top'));
-            replyContent.append(replyLeft,icon('fas fa-comments'));repliesButton.append(replyContent);
-            repliesButton.title='Show replies and resolution history';repliesButton.setAttribute('aria-expanded','false');
+        }
+        const when=d.starting_post?.created_at || d.created_at;
+        const postMeta=el('div',null,'kmh-native-post-meta');
+        if(when && dateStamp(when)){
+            const time=el('time',relativeDate(when));time.dateTime=when;time.title=new Date(when).toLocaleString();postMeta.append(time);
+        }
+        const permalink=button('permalink',async()=>{
+            try{await navigator.clipboard.writeText(href);permalink.textContent='copied';setTimeout(()=>{if(permalink.isConnected)permalink.textContent='permalink';},1400);}
+            catch{permalink.textContent='copy unavailable';}
+        },'kmh-native-meta-action');permalink.title='Copy direct discussion link';
+        postMeta.append(permalink);
+        article.append(postMeta);
+        main.append(article);
+        const footer=el('div',null,'kmh-mod-actions kmh-native-post-footer');
+        const repliesButton=button(saved ? 'View thread' : 'View replies',
+            ()=>showThread(saved ? null : d,repliesButton,saved),'kmh-outline-button kmh-native-view-replies');
+        repliesButton.setAttribute('aria-controls','kmh-thread-detail');
+        repliesButton.setAttribute('aria-expanded','false');
+        const entry = saved || window.KmhSavedThreads?.fromDiscussion(d, href, set);
+        if (entry) footer.append(bookmarkButton(entry));
+        body.append(head,main);
+        row.append(rail,body);
+        if (saved) {
+            const link = el('a', 'Open discussion', 'kmh-native-secondary-action');
+            link.href = href;
+            footer.append(link);
+        } else {
             const readButton=button(fresh?'Mark read':'Mark unread',async()=>{
                 if(activityKind(d))await markSeen(d);else await markUnread(d);
                 drawRows(discussions);
             },'kmh-native-secondary-action kmh-mark-read-action');
             readButton.dataset.action=fresh?'read':'unread';
             readButton.title=fresh?'Acknowledge this update':'Flag for follow-up';
-            footer.append(readButton,repliesButton);
-            body.append(head,main,threadSummary,repliesContainer,footer);
-            row.append(rail,body);results.append(row);
+            footer.append(readButton);
+            const threadSummary=el('div',null,'kmh-thread-summary');threadSummary.hidden=true;
+            body.append(threadSummary);
             wireVisibleThread(row,d,threadSummary);
         }
+        footer.append(repliesButton);
+        body.append(footer);
+        return row;
     }
     const safeSetLink = raw => {
         const id=Number(raw);
@@ -1080,21 +1153,36 @@
         if (!panel) return;
         const turn=++generation, results=panel.querySelector('[data-results]'), load=panel.querySelector('[data-more]');
         panel.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
-        panel.querySelector('[data-results-label]').textContent=view==='activity'?'MODDING ACTIVITY':'RECENT DISCUSSIONS · UPDATES';
+        panel.querySelector('[data-results-label]').textContent = view === 'saved' ? 'Saved for recheck' : view === 'activity' ? 'Modding activity' : 'Your modposts';
         load.hidden=true;
-        for(const key of ['filter','sort','search','date-from','date-to','load-target']) {
-            const n=panel.querySelector(`[data-${key}]`);if(!n)continue;
-            const hide=view!=='mine';
-            (key==='search'?n.parentElement:key==='filter'?n.closest('.kmh-status-filter'):key==='date-from'||key==='date-to'||key==='load-target'?n.closest('label'):n).hidden=hide;
-        }
-        panel.querySelector('[data-categories]').hidden=view!=='mine';
-        panel.querySelector('.kmh-mark-all-read').hidden=view!=='mine';
+        const showDiscussions = view === 'mine';
+        panel.querySelector('.kmh-workspace-controls').hidden = !showDiscussions;
+        panel.querySelector('[data-categories]').hidden = !showDiscussions;
+        panel.querySelector('.kmh-mark-all-read').hidden = !showDiscussions;
         panel.querySelector('.kmh-review-checkpoint').hidden=true;
-        if(!profile) {discussions=[];cursor=null;panel.querySelector('[data-coverage]').textContent='';panel.querySelector('[data-counts]').replaceChildren();results.replaceChildren();const empty=el('div',null,'kmh-empty-state kmh-auth-empty');empty.append(el('i',null,accountAuthenticated?'fas fa-exclamation-circle':'fas fa-lock'),el('strong',accountAuthenticated?'Unable to load profile':'Connect your osu! account'),el('p',accountAuthenticated?(accountProblem||'Your session is connected. Try Refresh to fetch your profile again.'):'Authorize osu! to load your personal discussions and history.'));results.append(empty);return;}
-        if(view==='activity'){threadObserver?.disconnect();threadObserver=null;
-            const menu=panel.querySelector('.kmh-status-menu'),trigger=panel.querySelector('.kmh-status-trigger');
-            if(menu)menu.hidden=true;if(trigger)trigger.setAttribute('aria-expanded','false');
-            load.hidden=true;void loadAccountActivity(turn,results);return;}
+        if (view === 'saved') {
+            threadObserver?.disconnect();
+            threadObserver = null;
+            drawSavedThreads();
+            return;
+        }
+        if (!profile) {
+            discussions = [];
+            cursor = null;
+            panel.querySelector('.kmh-workspace-controls').hidden = true;
+            panel.querySelector('[data-categories]').hidden = true;
+            panel.querySelector('.kmh-mark-all-read').hidden = true;
+            panel.querySelector('[data-coverage]').textContent = '';
+            panel.querySelector('[data-counts]').replaceChildren();
+            results.replaceChildren(el('p', accountAuthenticated ? 'Refresh to load your profile.' : 'Connect osu! above to see your modposts.', 'kmh-empty-state kmh-auth-empty'));
+            return;
+        }
+        if (view === 'activity') {
+            threadObserver?.disconnect();
+            threadObserver = null;
+            void loadAccountActivity(turn, results);
+            return;
+        }
         if(view==='favourites') {
             results.textContent='Loading favourites…';
             try {const response=await request({action:'fetchFavourites',page:1});if(turn!==generation)return;const sets=Array.isArray(response)?response:response?.beatmapsets||[];results.replaceChildren();panel.querySelector('[data-counts]').replaceChildren();if(!sets.length)results.append(el('p','No favourites returned.'));sets.forEach(set=>{const row=el('article',null,'kmh-mod-row kmh-favourite-row');const a=el('a',`${set.artist||''} — ${set.title||'Untitled mapset'}`,'kmh-favourite-link');a.href=`https://osu.ppy.sh/beatmapsets/${set.id}/discussion`;a.target='_blank';a.rel='noopener noreferrer';row.append(a,el('small','Open discussion page ↗'));results.append(row);});panel.querySelector('[data-coverage]').textContent='Favourites · first page';}catch(error){if(turn===generation)results.textContent=`Could not load favourites: ${error.message}`;}return;
@@ -1108,7 +1196,7 @@
         const notice=el('p',null,'kmh-fetch-status');results.replaceChildren(notice);
         try {
             while(rows.length<target){
-                notice.textContent=`Fetching discussion history… ${rows.length} retrieved`;
+                notice.textContent=rows.length ? `Loading discussions… ${rows.length} loaded` : 'Loading discussions…';
                 const filter={...filters};if(nextCursor)filter.cursor_string=nextCursor;
                 const data=await request({action:'fetchDiscussions',filters:filter});if(turn!==generation)return;
                 const userLookup=new Map((Array.isArray(data?.users)?data.users:[]).map(u=>[Number(u.id),u]));
@@ -1123,11 +1211,11 @@
                 // Cap a single automatic run at 10 pages; further history requires clicking Load more.
                 if(pages>=10)break;
             }
-            discussions=rows;cursor=nextCursor;allLoaded=!cursor;
+            discussions=rows;cursor=nextCursor;
             await baselineDiscussions(rows);await verifyExternalReplies(rows);if(turn!==generation)return;
             if(view==='mine')trackedMine=rows;
             drawRows(rows);load.hidden=!cursor;
-        } catch(error){if(turn!==generation)return;discussions=rows;drawRows(rows);results.prepend(el('p',`History loading stopped: ${error.message}. Already retrieved pages remain available.`,'kmh-fetch-error'));load.hidden=!nextCursor;cursor=nextCursor;}
+        } catch(error){if(turn!==generation)return;discussions=rows;drawRows(rows);results.prepend(el('p',`Couldn’t load more discussions. ${error.message}`,'kmh-fetch-error'));load.hidden=!nextCursor;cursor=nextCursor;}
     }
     function ensurePanel() {
         if (panel?.isConnected && overlay?.isConnected) return;
@@ -1137,28 +1225,25 @@
         panel=el('section',null,'kmh-mod-workspace');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','kmh-finder-title');
         const hero=el('header',null,'kmh-workspace-hero');
         const heroText=el('div',null,'kmh-hero-copy');
-        heroText.append(el('span','MODDING / DISCUSSIONS','kmh-eyebrow'));
-        const title=el('h2','Recent Discussions');title.id='kmh-finder-title';heroText.append(title,el('p','Review your modposts, new replies and resolution changes.'));
-        const close=button('×',closeWorkspace,'kmh-icon-button');close.dataset.close='';close.setAttribute('aria-label','Close Recent Discussions');
+        const title=el('h2','Recent Activity');title.id='kmh-finder-title';heroText.append(title);
+        const close=button('×',closeWorkspace,'kmh-icon-button');close.dataset.close='';close.setAttribute('aria-label','Close Recent Activity');
         const helperActions=el('div',null,'kmh-workspace-hero-tools');
-        helperActions.append(button('⚙ Settings',()=>{closeWorkspace();window.KmhOpenSettings?.();},'kmh-outline-button'),close);
+        helperActions.append(button('Settings',()=>{closeWorkspace();window.KmhOpenSettings?.();},'kmh-outline-button'),close);
         hero.append(heroText,helperActions);
         const accountStrip=el('div',null,'kmh-account-strip');const account=el('div');account.dataset.account='';
         const connectButton=button('Connect osu! account ↗',connect,'kmh-primary-button');connectButton.dataset.connect='';accountStrip.append(account,connectButton);
         const layout=el('div',null,'kmh-workspace-layout');const sidebar=el('nav',null,'kmh-workspace-sidebar');sidebar.setAttribute('aria-label','Workspace views');
-        sidebar.append(el('div','BROWSE','kmh-sidebar-title'));
-        for(const [id,label,icon] of [['mine','Recent Discussions','fas fa-comments'],['activity','Modding Activity','fas fa-history']]) {
-            const tab=button(label,()=>{view=id;searchQuery=''; const field=panel.querySelector('[data-search]');if(field)field.value='';loadView(false);},'kmh-nav-tab');
-            tab.dataset.view=id;const graphic=el('i',null,icon);tab.prepend(graphic);
+        for(const [id,label,icon] of [['mine','Discussions','fas fa-comments'],['saved','Saved','fas fa-bookmark'],['activity','Modding history','fas fa-history']]) {
+            const tab=button(label,()=>{closeThread(false);view=id;searchQuery=''; const field=panel.querySelector('[data-search]');if(field)field.value='';loadView(false);},'kmh-nav-tab');
+            tab.dataset.view=id;const graphic=el('i',null,icon);graphic.setAttribute('aria-hidden','true');tab.prepend(graphic);
             if(id==='mine'){const unread=el('span','', 'kmh-nav-unread');unread.dataset.unreadTab='';unread.hidden=true;tab.append(unread);}
             sidebar.append(tab);
         }
-        const hint=el('div',null,'kmh-sidebar-hint');hint.append(el('strong','Read status'),el('p','New replies and resolution changes. Saved on this device.'));sidebar.append(hint);
-        const main=el('main',null,'kmh-workspace-main');
-        const mainHead=el('div',null,'kmh-list-header');const viewName=el('div','DISCUSSION RESULTS','kmh-eyebrow');viewName.dataset.resultsLabel='';mainHead.append(viewName);
-        const refresh=button('↻ Refresh',()=>loadView(false),'kmh-outline-button kmh-refresh-action');
-        const markAll=button('✓ Mark all read',markAllRead,'kmh-outline-button kmh-mark-all-read kmh-positive-action');
-        markAll.title='Mark every loaded discussion as read in this browser';
+        const main=el('div',null,'kmh-workspace-main');
+        const mainHead=el('div',null,'kmh-list-header');const viewName=el('h3','Your modposts','kmh-workspace-section-title');viewName.dataset.resultsLabel='';mainHead.append(viewName);
+        const refresh=button('Refresh',()=>view === 'saved' || profile ? loadView(false) : refreshAccount(),'kmh-outline-button kmh-refresh-action');
+        const markAll=button('Mark loaded as read',markAllRead,'kmh-outline-button kmh-mark-all-read kmh-positive-action');
+        markAll.title='Read status stays in this browser';
         const headActions=el('div',null,'kmh-list-header-actions');headActions.append(markAll,refresh);mainHead.append(headActions);
         const counts=el('div',null,'kmh-workspace-counts');counts.dataset.counts='';
         const controls=el('div',null,'kmh-workspace-controls');
@@ -1166,57 +1251,21 @@
         search.oninput=()=>{searchQuery=search.value; if(view==='favourites')return;drawRows(discussions);};
         const searchHolder=el('label',null,'kmh-search-wrap');searchHolder.append(el('i',null,'fas fa-search'),search);controls.append(searchHolder);
         const filter=el('select');filter.dataset.filter='';filter.setAttribute('aria-label','Discussion status');
-        for(const [value,label] of [['all','All statuses'],['unresolved','Open only'],['resolved','Resolved only'],['unread','Unread activity']]) { const option=el('option',label);option.value=value;filter.append(option); }
+        for(const [value,label] of [['all','All statuses'],['unresolved','Open'],['resolved','Resolved'],['unread','Unread']]) { const option=el('option',label);option.value=value;filter.append(option); }
         filter.onchange=()=>drawRows(discussions);
-        const statusControl=el('div',null,'kmh-status-filter');
-        filter.className='kmh-status-native';filter.hidden=true;filter.tabIndex=-1;filter.setAttribute('aria-hidden','true');
-        const statusTrigger=button('',()=>{},'kmh-status-trigger');
-        statusTrigger.setAttribute('aria-label','Filter discussion status');statusTrigger.setAttribute('aria-expanded','false');
-        const statusGlyph=icon('fas fa-layer-group kmh-status-current-icon');statusGlyph.setAttribute('aria-hidden','true');
-        const statusText=el('span','All statuses','kmh-status-trigger-label');
-        const chevron=icon('fas fa-chevron-down');chevron.setAttribute('aria-hidden','true');
-        statusTrigger.dataset.value='all';
-        statusTrigger.append(statusGlyph,statusText,chevron);
-        const statusMenu=el('div',null,'kmh-status-menu');statusMenu.hidden=true;statusMenu.setAttribute('role','menu');
-        statusMenu.setAttribute('aria-label','Discussion status');
-        const statusIcons={all:'fas fa-layer-group',unresolved:'fas fa-exclamation-circle',resolved:'fas fa-check-circle',unread:'fas fa-bell'};
-        const statusOptions=[...filter.options].map(option=>{
-            const opt=button('',()=>{},'kmh-status-option');opt.dataset.value=option.value;
-            opt.setAttribute('role','menuitemradio');opt.setAttribute('aria-checked',String(filter.value===option.value));
-            opt.prepend(icon(`${statusIcons[option.value]||'fas fa-filter'} kmh-status-option-icon`));opt.append(el('span',option.textContent),icon('fas fa-check kmh-status-selected-icon'));statusMenu.append(opt);return opt;
-        });
-        const hideStatusMenu=(focus=false)=>{statusMenu.hidden=true;statusTrigger.setAttribute('aria-expanded','false');if(focus)statusTrigger.focus();};
-        const setFilter=value=>{
-            filter.value=value;statusText.textContent=filter.selectedOptions[0]?.textContent||'All statuses';statusTrigger.dataset.value=value;statusGlyph.className=`${statusIcons[value]||'fas fa-filter'} kmh-status-current-icon`;
-            statusOptions.forEach(o=>o.setAttribute('aria-checked',String(o.dataset.value===value)));
-            hideStatusMenu(true);filter.dispatchEvent(new Event('change'));
-        };
-        statusOptions.forEach(option=>{option.onclick=()=>setFilter(option.dataset.value);
-            option.onkeydown=e=>{
-                if(e.key==='Escape'){e.preventDefault();hideStatusMenu(true);}
-                else if(['ArrowDown','ArrowUp'].includes(e.key)){
-                    e.preventDefault();const i=statusOptions.indexOf(option),step=e.key==='ArrowDown'?1:-1;
-                    statusOptions[(i+step+statusOptions.length)%statusOptions.length].focus();
-                }
-            };
-        });
-        statusTrigger.onclick=()=>{
-            const opening=statusMenu.hidden;statusMenu.hidden=!opening;statusTrigger.setAttribute('aria-expanded',String(opening));
-            if(opening)statusOptions.find(o=>o.dataset.value===filter.value)?.focus();
-        };
-        statusTrigger.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();statusTrigger.onclick();}};
-        statusControl.addEventListener('focusout',e=>{if(!statusControl.contains(e.relatedTarget))hideStatusMenu();});
-        document.addEventListener('pointerdown',e=>{if(!statusControl.contains(e.target))hideStatusMenu();});
-        statusControl.append(filter,statusTrigger,statusMenu);controls.append(statusControl);
-        const amountLabel=el('label',null,'kmh-history-control');amountLabel.append(el('span','Fetch','kmh-history-caption'));
-        const amount=el('select');amount.dataset.loadTarget='';amount.setAttribute('aria-label','Discussions to retrieve');
+        controls.append(filter);
+        const moreFilters = el('details', null, 'kmh-more-filters');
+        const historyFilters = el('div', null, 'kmh-history-filters');
+        moreFilters.append(el('summary', 'More filters'), historyFilters);
+        const amountLabel=el('label',null,'kmh-history-control');amountLabel.append(el('span','History size','kmh-history-caption'));
+        const amount=el('select');amount.dataset.loadTarget='';amount.setAttribute('aria-label','History size');
         for(const n of [50,100,250,500]){const o=el('option',String(n));o.value=String(n);amount.append(o);}
-        amount.value=String(loadTarget);amount.onchange=()=>{loadTarget=Number(amount.value)||50;loadView(false);};amountLabel.append(amount);controls.append(amountLabel);
-        const dateControl=(labelName,key,handler)=>{const label=el('label',null,'kmh-history-control');label.append(el('span',labelName,'kmh-history-caption'));const input=el('input');input.type='date';input.dataset[key]='';input.setAttribute('aria-label',`${labelName} of discussion creation`);input.onchange=()=>{handler(input.value);drawRows(discussions);};label.append(input);controls.append(label);};
+        amount.value=String(loadTarget);amount.onchange=()=>{loadTarget=Number(amount.value)||50;loadView(false);};amountLabel.append(amount);historyFilters.append(amountLabel);
+        const dateControl=(labelName,key,handler)=>{const label=el('label',null,'kmh-history-control');label.append(el('span',labelName,'kmh-history-caption'));const input=el('input');input.type='date';input.dataset[key]='';input.onchange=()=>{handler(input.value);drawRows(discussions);};label.append(input);historyFilters.append(label);};
         dateControl('Posted from','dateFrom',v=>dateFrom=v);dateControl('Posted to','dateTo',v=>dateTo=v);
         const sort=el('select');sort.dataset.sort='';sort.setAttribute('aria-label','Sort discussions');
         for(const [value,label] of [['updated','Last updated'],['created','Newest first'],['oldest','Oldest first']]) {const option=el('option',label);option.value=value;sort.append(option);}
-        sort.onchange=()=>{sortMode=sort.value;drawRows(discussions);};controls.append(sort);
+        sort.onchange=()=>{sortMode=sort.value;drawRows(discussions);};controls.append(sort, moreFilters);
         const types=el('fieldset',null,'kmh-mod-categories');types.dataset.categories='';
         types.append(el('legend','Discussion types'));
         for(const [value,label] of [['problem','Problem'],['suggestion','Suggestion'],['hype','Hype'],['praise','Praise'],['mapper_note','Note']]) {
@@ -1240,10 +1289,17 @@
         checkpoint.append(el('i',null,'fas fa-clipboard-check'),checkpointText,checkpointButton);
         const coverage=el('small');coverage.dataset.coverage='';coverage.className='kmh-results-caption';
         const results=el('div');results.dataset.results='';results.className='kmh-workspace-results';
-        const more=button('Load next 50 discussions',()=>loadView(true),'kmh-load-more');more.dataset.more='';more.hidden=true;
-        const scroll=el('div',null,'kmh-workspace-scroll');scroll.append(checkpoint,coverage,results,more);
-        main.append(mainHead,counts,controls,types,scroll);layout.append(sidebar,main);        const profileShell=el('div',null,'kmh-profile-shell');profileShell.append(hero,accountStrip);panel.append(profileShell,layout);
+        const more=button('Load older discussions',()=>loadView(true),'kmh-load-more');more.dataset.more='';more.hidden=true;
+        const scroll=el('div',null,'kmh-workspace-scroll');scroll.append(counts,controls,types,checkpoint,coverage,results,more);
+        const threadDetail = el('section', null, 'kmh-thread-detail');
+        threadDetail.id = 'kmh-thread-detail';
+        threadDetail.hidden = true;
+        threadDetail.setAttribute('aria-label', 'Thread details');
+        const content = el('div', null, 'kmh-workspace-content');
+        content.append(scroll, threadDetail);
+        main.append(mainHead,content);layout.append(sidebar,main);        const profileShell=el('div',null,'kmh-profile-shell');profileShell.append(hero,accountStrip);panel.append(profileShell,layout);
         overlay=el('div',null,'kmh-workspace-overlay');overlay.hidden=true;overlay.append(panel);
+        overlay.setAttribute('data-turbo-temporary', '');
         overlay.onclick=event=>{if(event.target===overlay)closeWorkspace();};document.body.append(overlay);
         window.addEventListener('kmh-review-state-ready',renderCheckpoint);renderCheckpoint();
         refreshAccount().then(()=>window.dispatchEvent(new Event('kmh-review-state-ready')));
@@ -1277,10 +1333,10 @@
         context = next;
     }
     document.addEventListener('keydown', event => {
-        if (!overlay || overlay.hidden) return;
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeWorkspace(); }
+        if (!overlay || overlay.hidden || event.defaultPrevented || event.target.closest?.('.kmh-bookmark-dialog,.kmh-preview-lightbox')) return;
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (threadOpener) closeThread(); else closeWorkspace(); }
         if (event.key === 'Tab') {
-            const focusable = [...panel.querySelectorAll('button,a[href],select,input')].filter(n => !n.disabled && !n.closest('[hidden]'));
+            const focusable = [...panel.querySelectorAll('button,a[href],select,input,summary')].filter(n => !n.disabled && n.getClientRects().length);
             const first = focusable[0], last = focusable.at(-1);
             if (!panel.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
             else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -1291,6 +1347,20 @@
     window.addEventListener('mod-helper-osu-auth-changed', () => { if (panel) refreshAccount(); });
     chrome.storage?.onChanged?.addListener?.((changes,area)=>{if(area==='local'&&changes.osuAuthToken&&panel)refreshAccount();});
     window.addEventListener('mod-helper-settings-changed', scan);
+    window.addEventListener('kmh-saved-threads-changed', () => {
+        if (!panel || overlay?.hidden) return;
+        if (view === 'saved') drawSavedThreads();
+        for (const control of panel.querySelectorAll('[data-kmh-bookmark-id]')) {
+            control.textContent = window.KmhSavedThreads.get(control.dataset.kmhBookmarkId) ? 'Saved' : 'Save for recheck';
+        }
+        const detail = panel.querySelector('#kmh-thread-detail');
+        const note = detail.querySelector('[data-saved-note]');
+        if (note) {
+            const value = window.KmhSavedThreads.get(detail.dataset.discussionId)?.note;
+            note.textContent = value ? 'Private note: ' + value : '';
+            note.hidden = !value;
+        }
+    });
     scan();
 })();
 

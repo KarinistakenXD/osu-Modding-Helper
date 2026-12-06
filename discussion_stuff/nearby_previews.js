@@ -5,13 +5,24 @@
  'use strict';
  const cache = new Map();
  const MAX = 6;
+ const SEARCH_DISTANCE = 2000;
+ const SEARCH_PAGES = 3;
+ const searchClass = 'kmh-nearby-search';
+ const draftSelector = 'textarea.beatmap-discussion-new__message-area';
+ const threadTypes = new Map([['problem', 'Problem'], ['suggestion', 'Suggestion'], ['mapper_note', 'Mapper note'], ['praise', 'Praise']]);
+ let searchId = 0;
  function timeOf(s){return String(s||'').match(/\b\d{2}:\d{2}:\d{3}\b/)?.[0]||'';}
  function idsOf(url) {
    try {
      const u = new URL(url,location.href);
-     return { discussionId:Number(u.pathname.match(/\/discussion\/(\d+)/)?.[1]||0),
-              postId:Number(u.hash.match(/#\/(\d+)/)?.[1]||0) };
-   }catch{return {discussionId:0,postId:0};}
+     if (u.origin !== location.origin) return {};
+     const direct = u.pathname.match(/^\/beatmapsets\/discussions\/(\d+)\/?$/);
+     const hash = u.hash.match(/^#\/(\d+)(?:\/(\d+))?$/);
+     if (!direct && !/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(u.pathname)) return {};
+     const discussionId = Number(direct?.[1] || hash?.[1]);
+     return {discussionId: Number.isSafeInteger(discussionId) && discussionId > 0 ? discussionId : 0,
+       postId: Number(hash?.[2] || 0)};
+   } catch { return {}; }
  }
  function short(raw) {
    const cleaned=String(raw||'')
@@ -68,9 +79,157 @@
      });
    });}catch{sub.textContent=localExcerpt(anchor)||'Open discussion to read this post';}
  }
+ function searchContext(editor) {
+   const route = location.pathname.match(/^\/beatmapsets\/(\d+)\/discussion\/(\d+)(?:\/timeline(?:\/[^/]+)?)?\/?$/);
+   const time = editor.querySelector(draftSelector)?.value.match(/\b(\d{2,}):([0-5]\d)[:.](\d{3})/);
+   if (!route || !time) return null;
+   const setId = Number(route[1]), beatmapId = Number(route[2]);
+   const timestamp = (Number(time[1]) * 60 + Number(time[2])) * 1000 + Number(time[3]);
+   if (![setId, beatmapId, timestamp].every(Number.isSafeInteger) || setId < 1 || beatmapId < 1) return null;
+   return {setId, beatmapId, timestamp, key: `${location.href}|${timestamp}`};
+ }
+ function formatTime(ms) {
+   return [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60, ms % 1000]
+     .map((part, i) => String(part).padStart(i === 2 ? 3 : 2, '0')).join(':');
+ }
+ function pageData(setId) {
+   try {
+     // osu!web supplies the whole set's discussions and their posts in this payload.
+     const data = JSON.parse(document.querySelector('script#json-beatmapset[type="application/json"]')?.textContent || 'null');
+     return data?.id === setId ? data : null;
+   } catch { return null; }
+ }
+ function requestDiscussions(setId, cursor) {
+   const filters = {beatmapset_id: setId};
+   if (cursor) filters.cursor_string = cursor;
+   return new Promise((resolve, reject) => {
+     chrome.runtime.sendMessage({action: 'fetchDiscussions', filters}, response => {
+       if (chrome.runtime.lastError || !Array.isArray(response?.data?.discussions)) {
+         reject(new Error(response?.status === 401 ? 'not_authenticated' : response?.error));
+       } else {
+         resolve(response.data);
+       }
+     });
+   });
+ }
+ async function searchOtherDifficulties({setId, beatmapId, timestamp}, current) {
+   const names = new Map(), matches = new Map();
+   const collect = data => {
+     for (const map of Array.isArray(data.beatmaps) ? data.beatmaps : []) {
+       if (typeof map?.version === 'string' && (map.beatmapset_id == null || map.beatmapset_id === setId)) {
+         names.set(map.id, map.version);
+       }
+     }
+     for (const discussion of [...data.discussions, ...(Array.isArray(data.included_discussions) ? data.included_discussions : [])]) {
+       if (discussion?.beatmapset_id !== setId || discussion.deleted_at || discussion.beatmap_id === beatmapId) continue;
+       const {id, beatmap_id: diffId, timestamp: time} = discussion;
+       if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(diffId) || diffId < 1 || !Number.isSafeInteger(time) || time < 0) continue;
+       const distance = Math.abs(time - timestamp);
+       if (distance <= SEARCH_DISTANCE) matches.set(id, {id, diffId, time, distance, discussion});
+     }
+   };
+   const local = pageData(setId);
+   let cursor = '';
+   if (Array.isArray(local?.discussions)) {
+     collect(local);
+   } else {
+     // shortcut: fall back to at most 150 recent discussions when the full page payload is unavailable.
+     for (let page = 0; page < SEARCH_PAGES; page++) {
+       const data = await requestDiscussions(setId, cursor);
+       if (!current()) return null;
+       collect(data);
+       const next = typeof data.cursor_string === 'string' ? data.cursor_string : '';
+       if (!next) { cursor = ''; break; }
+       if (next === cursor) break;
+       cursor = next;
+     }
+   }
+   const rows = [...matches.values()].sort((a, b) => a.distance - b.distance || a.time - b.time || a.id - b.id);
+   return {rows, names, partial: Boolean(cursor)};
+ }
+ function searchNode(tag, className, label) {
+   const node = document.createElement(tag);
+   node.className = className;
+   if (label) node.textContent = label;
+   return node;
+ }
+ function renderSearchRows(list, {rows, names}, setId) {
+   for (const {id, diffId, time, discussion} of rows.slice(0, MAX)) {
+     const difficulty = names.get(diffId) || `Difficulty #${diffId}`;
+     const status = discussion.resolved ? 'Resolved' : discussion.can_be_resolved ? 'Open' : '';
+     const type = threadTypes.get(discussion.message_type) || 'Post';
+     const post = discussion.starting_post || discussion.posts?.[0];
+     const excerpt = !post?.deleted_at && !post?.system && typeof post?.message === 'string' ? short(post.message) : '';
+     const item = document.createElement('li');
+     const link = searchNode('a', `${searchClass}__thread`);
+     link.href = `https://osu.ppy.sh/beatmapsets/${setId}/discussion/${diffId}/timeline#/${id}`;
+     link.target = '_blank';
+     link.rel = 'noopener noreferrer';
+     link.append(searchNode('strong', `${searchClass}__difficulty`, difficulty),
+       searchNode('span', `${searchClass}__meta`, [formatTime(time), type, status].filter(Boolean).join(' · ')),
+       searchNode('span', `${searchClass}__excerpt`, excerpt || 'Excerpt unavailable'),
+       searchNode('span', `${searchClass}__open`, 'Open thread ↗'));
+     item.append(link);
+     list.append(item);
+   }
+ }
+ function mountSearch(editor) {
+   const context = searchContext(editor);
+   const existing = editor.querySelector(`.${searchClass}`);
+   if (existing && existing.dataset.context === context?.key) return;
+   existing?.remove();
+   if (!context) return;
+   const host = searchNode('div', searchClass);
+   host.dataset.context = context.key;
+   const button = searchNode('button', `${searchClass}__toggle`, 'Find nearby posts on other difficulties');
+   button.type = 'button';
+   button.setAttribute('aria-expanded', 'false');
+   const panel = document.createElement('div');
+   panel.id = `kmh-nearby-search-${++searchId}`;
+   panel.hidden = true;
+   button.setAttribute('aria-controls', panel.id);
+   const status = searchNode('p', `${searchClass}__status`);
+   status.setAttribute('role', 'status');
+   const list = searchNode('ul', `${searchClass}__results`);
+   panel.append(status, list);
+   host.append(button, panel);
+   editor.append(host);
+
+   let run = 0;
+   button.addEventListener('click', async () => {
+     const turn = ++run;
+     const current = () => turn === run && host.isConnected && searchContext(editor)?.key === context.key;
+     if (!current()) { mountSearch(editor); return; }
+     panel.hidden = !panel.hidden;
+     button.setAttribute('aria-expanded', String(!panel.hidden));
+     button.textContent = `${panel.hidden ? 'Find' : 'Hide'} nearby posts on other difficulties`;
+     list.replaceChildren();
+     if (panel.hidden) return;
+     status.textContent = 'Searching other difficulties…';
+     try {
+       const result = await searchOtherDifficulties(context, current);
+       if (!current()) return;
+       const {rows, partial} = result;
+       const range = `within ${SEARCH_DISTANCE / 1000} seconds of ${formatTime(context.timestamp)}`;
+       status.textContent = rows.length
+         ? `Showing ${Math.min(rows.length, MAX)} of ${rows.length} nearby posts ${range}.`
+         : `No nearby posts found ${range}.`;
+       if (partial) status.textContent += ' The search checked up to the first 150 discussions.';
+       renderSearchRows(list, result, context.setId);
+     } catch (error) {
+       if (!current()) return;
+       status.textContent = error.message === 'not_authenticated'
+         ? 'Connect your osu! account in the extension settings to search discussions.'
+         : 'Couldn’t search other difficulties. Close the results and try again.';
+     } finally {
+       if (host.isConnected && searchContext(editor)?.key !== context.key) mountSearch(editor);
+     }
+   });
+ }
  function mount(){
-   if(!/\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname))return;
    for(const editor of document.querySelectorAll('.beatmap-discussion-new')){
+     mountSearch(editor);
+     if(!/\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname))continue;
      const notice=editor.querySelector('.beatmap-discussion-new__notice');
      if(!notice)continue;
      const links=[...notice.querySelectorAll('a.js-beatmap-discussion--jump, .beatmap-discussion-new__notice-text a[href*="/discussion/"]')]
@@ -120,8 +279,22 @@
  }
  window.KmhNearbyPreviews={reconcile:mount};
  document.addEventListener('focusin',e=>{if(e.target.closest?.('.beatmap-discussion-new'))mount();});
+ document.addEventListener('input', e => {
+   if (e.target.matches?.(draftSelector)) {
+     const editor = e.target.closest('.beatmap-discussion-new');
+     if (editor) mountSearch(editor);
+   }
+ });
+ window.addEventListener('popstate', mount);
+ window.addEventListener('hashchange', mount);
+ window.navigation?.addEventListener('currententrychange', mount);
+ document.addEventListener('turbo:load', mount);
+ document.addEventListener('turbo:before-cache', () => {
+   clearTimeout(observer._kmhTimer);
+   document.querySelectorAll(`.${searchClass}`).forEach(host => host.remove());
+ });
  const observer=new MutationObserver(muts=>{
-   if(!muts.some(m=>!m.target.closest?.('.kmh-nearby-list')))return;
+   if(!muts.some(m=>!m.target.closest?.(`.kmh-nearby-list,.${searchClass}`)))return;
    clearTimeout(observer._kmhTimer);
    observer._kmhTimer=setTimeout(mount,220);
  });

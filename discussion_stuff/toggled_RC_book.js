@@ -1,15 +1,17 @@
-/* Ranking Criteria panel: selected difficulty is explicit; SR is informational,
-   not an authority on Easy/Normal/Hard/Insane/Expert classification. */
+/* Same tentative tier guess as the preview; manual choices always win. */
 function toggled_RC_book() {
   'use strict';
   let beatmapset;
   try {beatmapset=JSON.parse(document.getElementById('json-beatmapset')?.textContent||'null');}catch{return;}
-  const beatmaps=(beatmapset?.beatmaps||[]).filter(m=>m&&Number.isSafeInteger(Number(m.id)));
+  const beatmaps=[...new Map((beatmapset?.beatmaps||[]).filter(m=>m&&Number.isSafeInteger(Number(m.id))&&Number(m.id)>0&&m.deleted_at==null&&!m.convert&&typeof m.version==='string'&&m.version.trim()&&['osu','taiko','fruits','mania'].includes(m.mode)).map(m=>[Number(m.id),m])).values()];
   if(!beatmaps.length)return;
   const modePath={osu:'osu%21',taiko:'osu%21taiko',fruits:'osu%21catch',mania:'osu%21mania'};
   const modeLabel={osu:'osu!',taiko:'osu!taiko',fruits:'osu!catch',mania:'osu!mania'};
   const findMap=id=>beatmaps.find(m=>String(m.id)===String(id));
   function selectedMap(){
+    const native=document.querySelector('.beatmap-discussions-header-top .select-options__bg-link--selected[data-id], .beatmapset-beatmap-picker__beatmap--active[href]');
+    const nativeId=native?.dataset.id||native?.getAttribute('href')?.match(/\/(\d+)$/)?.[1];
+    if(findMap(nativeId))return {map:findMap(nativeId),reason:'selected difficulty'};
     const path=location.pathname.match(/\/beatmapsets\/\d+\/discussion\/(\d+)(?:\/|$)/);
     if(path&&findMap(path[1]))return {map:findMap(path[1]),reason:'discussion URL'};
     const hash=location.hash.match(/#(?:osu|taiko|fruits|mania)\/(\d+)/);
@@ -17,21 +19,6 @@ function toggled_RC_book() {
     const selectors=['.beatmap-list__item--selected[data-id]','.beatmap-list__item--current[data-id]','[data-beatmap-id][aria-current="true"]','[data-beatmap-id][aria-selected="true"]','.beatmap-list__item--selected[data-beatmap-id]'];
     for(const css of selectors){const item=document.querySelector(css);const id=item?.dataset?.id||item?.dataset?.beatmapId;if(findMap(id))return {map:findMap(id),reason:'selected difficulty'};}
     return {map:beatmaps[0],reason:beatmaps.length===1?'only difficulty':'first difficulty (unconfirmed)'};
-  }
-  function namedTier(name){
-    const s=String(name||'').toLowerCase().replace(/\[[^\]]*\]/g,' ');
-    if(/\b(?:beginner|easy)\b/.test(s))return 'easy';
-    if(/\bnormal\b/.test(s))return 'normal';
-    if(/\b(?:advanced|hard)\b/.test(s))return 'hard';
-    if(/\b(?:hyper|insane)\b/.test(s))return 'insane';
-    if(/\b(?:extra|expert|extreme|another)\b/.test(s))return 'expert';
-    return '';
-  }
-  const tiers=['easy','normal','hard','insane','expert'];
-  function suggestedTier(sr){
-    if(!Number.isFinite(sr))return '';
-    if(sr<2)return 'easy';if(sr<2.7)return 'normal';if(sr<4)return 'hard';
-    if(sr<5.3)return 'insane';return 'expert'; // includes Expert+; RC only has Expert
   }
   const modeUrl=mode=>'https://osu.ppy.sh/wiki/en/Ranking_criteria/'+(modePath[mode]||modePath.osu);
   const commonTopics={
@@ -56,11 +43,27 @@ function toggled_RC_book() {
     }
     if(selectMap)selectMap.value=String(map.id);
     const tierChoice=panel.querySelector('[data-kmh-rc-tier]');
+    const mode=Math.max(0,['osu','taiko','fruits','mania'].indexOf(map.mode));
+    if(tierChoice && panel.dataset.kmhTierMode!==String(mode)){
+      tierChoice.replaceChildren(new Option('Unclassified',''),...window.KmhCriteriaChecks.modeTiers[mode].map((name,i)=>new Option(name[0].toUpperCase()+name.slice(1),window.KmhCriteriaChecks.tierNames[i])));
+      panel.dataset.kmhTierMode=String(mode);
+    }
     const isManual=panel.dataset.kmhManualTier==='1';
-    const named=namedTier(map.version);
     const sr=Number(map.difficulty_rating);
-    const inferred=named||suggestedTier(sr);
-    const relativeName=/\b(?:top|final|upper|highest)\b/i.test(String(map.version||''));
+    const parsed=panel.kmhAnalysedMap?.id===Number(map.id)?panel.kmhAnalysedMap.map:null;
+    const guess=window.KmhCriteriaChecks.guess(parsed||{version:map.version,mode:Math.max(0,['osu','taiko','fruits','mania'].indexOf(map.mode)),objects:[]},sr);
+    const inferred=guess.tier;
+    if(panel.dataset.kmhAnalysisId!==String(map.id)){
+      panel.dataset.kmhAnalysisId=String(map.id);
+      window.KmhCriteriaChecks.analyse(Number(map.id)).then(result=>{
+        if(!panel.isConnected||panel.dataset.kmhAnalysisId!==String(map.id))return;
+        panel.kmhAnalysedMap={id:Number(map.id),map:result};sync(panel);
+      }).catch(()=>{
+        if(panel.isConnected&&panel.dataset.kmhAnalysisId===String(map.id)){
+          panel.dataset.kmhAnalysisFailed=String(map.id);sync(panel);
+        }
+      });
+    }
     if(!isManual||panel.dataset.kmhTierMap!==String(map.id)){
       panel.dataset.kmhTier=inferred;
       panel.dataset.kmhTierMap=String(map.id);
@@ -69,14 +72,15 @@ function toggled_RC_book() {
     if(tierChoice)tierChoice.value=panel.dataset.kmhTier||'';
     const tier=panel.dataset.kmhTier||'';
     const topic=panel.dataset.kmhRcTopic in commonTopics?panel.dataset.kmhRcTopic:'difficulty';
-    const url=topic==='difficulty'?`${modeUrl(map.mode)}${tier?'#'+tier:''}`:commonTopics[topic][1];
-    const title=topic==='difficulty'?`${modeLabel[map.mode]||'osu!'} RC${tier?' · '+tier.charAt(0).toUpperCase()+tier.slice(1):''}`:commonTopics[topic][0];
+    const tierName=window.KmhCriteriaChecks.modeTiers[mode][window.KmhCriteriaChecks.tierNames.indexOf(tier)]||'';
+    const url=topic==='difficulty'?`${modeUrl(map.mode)}${tierName?'#'+tierName.replace(/ /g,'-'):''}`:commonTopics[topic][1];
+    const title=topic==='difficulty'?`${modeLabel[map.mode]||'osu!'} RC${tierName?' · '+tierName.charAt(0).toUpperCase()+tierName.slice(1):''}`:commonTopics[topic][0];
     const difficultyTopic=topic==='difficulty';
     const selectors=panel.querySelector('.kmh-rc-secondary-selectors');
     if(selectors)selectors.hidden=!difficultyTopic;
     const warning=panel.querySelector('.kmh-rc-warning');
     if(warning)warning.hidden=!difficultyTopic;
-    if(warning){warning.textContent=panel.dataset.kmhManualTier==='1'?'Manual RC tier · verify the actual pattern difficulty':named?'Tier suggested by name · check its pattern requirements':tier?(relativeName?'Top/final is relative to this spread; SR provides a tentative tier · verify the patterns':'SR suggests this tier · NOT an RC classification; verify patterns manually'):'No tier found · select one manually';}
+    if(warning)warning.textContent=panel.dataset.kmhManualTier==='1'?'Manual RC level · check the patterns against RC.':guess.detail+(!parsed?(panel.dataset.kmhAnalysisFailed===String(map.id)?' Note data unavailable; name/stars only.':' Reading note spacing and density…'):'');
     const titleEl=panel.querySelector('[data-rc-panel-title]');if(titleEl)titleEl.textContent=title;
     const sub=panel.querySelector('[data-rc-difficulty]');if(sub)sub.textContent=difficultyTopic?`${map.version||'Unnamed difficulty'} · ${Number.isFinite(sr)?sr.toFixed(2)+'★':'SR unavailable'} · ${panel.dataset.kmhMapId===String(initial.map.id)?initial.reason:'manual map selection'}`:'General reference · applies across difficulties';
     const link=panel.querySelector('[data-kmh-rc-external]');if(link)link.href=url;

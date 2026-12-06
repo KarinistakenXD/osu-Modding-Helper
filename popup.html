@@ -2,53 +2,71 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>osu! Modding Helper</title>
+<title>osu! Modding &amp; Mapping extension</title>
 <style>
-:root{--base:200;--bg:hsl(200,10%,15%);--panel:hsl(200,10%,20%);--line:hsl(200,10%,31%);--primary:hsl(200,50%,45%);--bright:hsl(200,100%,70%);--muted:hsl(200,10%,72%)}
-*{box-sizing:border-box}body{margin:0;width:354px;font:13px Torus,Inter,'Helvetica Neue',Arial,sans-serif;color:#fff;background:var(--bg)}
-header{display:flex;align-items:center;gap:11px;padding:17px 18px;border-bottom:2px solid var(--primary);background:var(--panel)}header i{font-size:21px;font-style:normal;color:var(--bright)}h1{margin:0;font-size:17px;line-height:1.3}header small{display:block;margin-top:3px;color:var(--muted);font-size:11px}main{padding:15px;display:grid;gap:12px}
-.card{background:var(--panel);padding:14px;border-radius:6px}.card h2{font-size:14px;margin:0 0 6px}.card p{margin:6px 0 11px;color:var(--muted);font-size:11.5px;line-height:1.55}
+:root{color-scheme:dark;--bg:hsl(200,10%,15%);--panel:hsl(200,10%,20%);--line:hsl(200,10%,31%);--primary:hsl(200,10%,33%);--bright:hsl(200,15%,91%);--muted:hsl(200,12%,76%)}
+*{box-sizing:border-box}body{margin:0;width:354px;max-width:100vw;font:13px/1.5 Torus,Inter,'Helvetica Neue',Arial,sans-serif;color:#fff;background:var(--bg)}
+header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header img{flex:none}h1{margin:0;font-size:17px;line-height:1.3}header small{margin-inline-start:auto;color:var(--muted);font-size:11px}
+main{padding:14px;display:grid;gap:12px}
+.card{min-width:0;background:var(--panel);padding:14px;border-radius:6px}.card h2{font-size:14px;margin:0 0 4px}
+.card p,details p{margin:6px 0;color:var(--muted);font-size:12px;line-height:1.5}
 #connection-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--bright)}#connection-status:before{content:'';width:7px;height:7px;border-radius:50%;background:#efac67}body[data-connected="true"] #connection-status:before{background:#b9dd73}
-button{font:700 12px Torus,Inter,Arial,sans-serif;cursor:pointer;border:0;border-radius:5px;padding:10px 12px;color:#fff;background:var(--primary);transition:filter .12s}button:hover{filter:brightness(1.14)}button:disabled{opacity:.45;cursor:wait}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--bright);outline-offset:2px}
-#auth-action{width:100%;margin-top:10px;min-height:40px;font-size:13px}body[data-connected="true"] #auth-action{background:hsl(200,10%,29%);font-size:12px}body[data-connected="true"] #open-workspace{background:var(--primary)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid #replay-onboarding{grid-column:1/-1}.secondary{background:hsl(200,10%,29%)}
-details{padding:12px 13px;background:var(--panel);border-radius:6px}summary{font-size:12px;font-weight:800;cursor:pointer}label{font-size:11px;color:var(--muted);display:block;margin:12px 0 5px}input,select{display:block;width:100%;color:#fff;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:9px;font:12px Inter,Arial,sans-serif}#save-btn{margin-top:9px;width:100%}
-#popup-note{padding:0 15px 16px;color:var(--muted);font-size:11px;min-height:20px;line-height:1.5}a{color:var(--bright)}.scope-note{font-size:10.5px!important}
+button{font:700 13px/1.3 Torus,Inter,Arial,sans-serif;cursor:pointer;border:0;border-radius:5px;min-height:40px;padding:8px 12px;color:#fff;background:var(--primary)}
+button:hover{filter:brightness(1.14)}button:disabled{opacity:.55;cursor:wait}
+:is(button,input,select,summary):focus-visible{outline:2px solid var(--bright);outline-offset:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.secondary{background:hsl(200,10%,27%)}
+.route-hint{margin:0;color:var(--muted);font-size:12px}
+#auth-action{width:100%;margin:8px 0 2px}
+details{min-width:0;padding:10px 13px;background:var(--panel);border-radius:6px}summary{min-height:24px;font-size:13px;font-weight:700;cursor:pointer}
+label{font-size:12px;color:var(--muted);display:block;margin:10px 0 4px}
+input,select{display:block;width:100%;min-width:0;color:#fff;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:8px;font:inherit}#save-btn{margin-top:10px;width:100%}
+.popup-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 14px 10px}
+#replay-onboarding{background:none;color:var(--bright);padding:4px 2px;min-height:28px;font-size:12px;white-space:nowrap}
+#popup-note{margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.popup-footer:has(#popup-note:empty){justify-content:flex-end}
 
 .popup-account-identity{display:flex;align-items:center;gap:10px;min-height:72px;padding:12px;margin:-14px -14px 12px;
 background-image:linear-gradient(90deg,rgba(16,25,31,.94),rgba(16,25,31,.70)),var(--kmh-popup-cover,none);background-position:center;background-size:cover;border-radius:6px 6px 0 0}
-.popup-account-identity[hidden]{display:none}.popup-account-avatar{width:46px;height:46px;border-radius:12px;object-fit:cover;border:2px solid #b6dcee;flex-shrink:0}
+.popup-account-identity[hidden]{display:none}.popup-account-avatar{width:46px;height:46px;border-radius:12px;object-fit:cover;border:1px solid var(--muted);flex-shrink:0}
 .popup-account-copy{min-width:0;display:flex;flex-direction:column;gap:5px}.popup-account-copy strong{font-size:12px;overflow-wrap:anywhere}
 .popup-account-roles{display:flex;gap:4px;align-items:center;flex-wrap:wrap;font-size:10px;color:var(--muted)}
 .popup-account-role{border-radius:4px;padding:1px 5px;border:1px solid var(--role-colour,#a3b5c0);color:var(--role-colour,#d5e6ed);font-weight:700}
 .popup-account-hearts{margin-left:auto;color:white;background:#ec5d9b;border-radius:12px;padding:4px 7px;white-space:nowrap;font-size:9px}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+  .popup-account-avatar{transition:transform .22s cubic-bezier(.2,.75,.25,1)}
+  .popup-account-avatar:hover{transform:translateY(-2px) scale(1.06)}
+}
 </style>
 </head>
 <body data-connected="false">
-<header><i aria-hidden="true">⚙</i><div><h1>Modding Helper</h1><small>Discussion tools · v1.1.3</small></div></header>
+<header><img src="icons/icon-32.png" width="28" height="28" alt=""><h1>osu! Modding &amp; Mapping extension</h1><small id="popup-version"></small></header>
 <main>
+<div class="grid">
+<button type="button" id="open-workspace">Recent Activity</button>
+<button type="button" id="open-discussion-settings" class="secondary">Settings</button>
+</div>
+<p class="route-hint">Open a beatmap discussion to use these tools.</p>
 <section class="card" aria-labelledby="account-label">
 <div id="popup-account-identity" class="popup-account-identity" hidden></div>
-<div id="connection-status" role="status">Checking osu! connection…</div>
-<h2 id="account-label" style="margin-top:9px">Your modding workspace</h2>
-<p id="connection-description">Connect to track your discussions and replies. Public tools remain available.</p>
-<button type="button" id="auth-action">Connect osu! account ↗</button>
-<p class="scope-note">Requests public + identify access. Uses this extension's existing third-party token exchange proxy, not an osu!-operated proxy.</p>
+<h2 id="account-label">osu! account</h2>
+<div id="connection-status" role="status">Checking connection…</div>
+<p id="connection-description">Connect to see your modposts and replies.</p>
+<button type="button" id="auth-action" class="secondary" disabled>Connect osu!</button>
+<p>Login uses a third-party proxy. The extension asks to read your osu! profile and public modding activity.</p>
 </section>
-<div class="grid">
-<button type="button" id="open-workspace" class="secondary">☰ Recent Discussions</button>
-<button type="button" id="open-discussion-settings" class="secondary">⚙ Settings</button>
-<button type="button" id="replay-onboarding" class="secondary">▶ Guided introduction</button>
-</div>
-<details><summary>Hosting · Images & attachments</summary>
-<label for="upload-provider">Upload provider</label><select id="upload-provider"><option value="smart">Smart · s-ul then Catbox</option><option value="sul">s-ul.eu</option><option value="catbox">Catbox</option><option value="imgbb">ImgBB</option><option value="litterbox">Litterbox (temporary)</option></select>
-<label for="sul-key">s-ul.eu API key</label><input type="password" id="sul-key" autocomplete="off">
-<label for="catbox-key">Catbox userhash (optional)</label><input type="password" id="catbox-key" autocomplete="off">
-<label for="imgbb-key">ImgBB API key</label><input type="password" id="imgbb-key" autocomplete="off">
-<label for="litterbox-expiry">Temporary expiry</label><select id="litterbox-expiry"><option value="1h">1 hour</option><option value="12h">12 hours</option><option value="24h">24 hours</option><option value="72h">72 hours</option></select>
-<p>Uploads are public. Smart mode selects an eligible host before uploading, never silently retries on another service.</p>
-<button type="button" id="save-btn">Save hosting settings</button></details>
+<details><summary>Uploads</summary>
+<p>Anyone with the link can open an uploaded file.</p>
+<label for="upload-provider">Upload host</label><select id="upload-provider" data-upload-setting="uploadProvider"><option value="smart">Auto (s-ul.eu, Catbox, ImgBB)</option><option value="sul">s-ul.eu</option><option value="catbox">Catbox</option><option value="imgbb">ImgBB (images only)</option><option value="litterbox">Litterbox (temporary)</option></select>
+<label for="sul-key">s-ul.eu API key</label><input type="password" id="sul-key" data-upload-setting="sulApiKey" autocomplete="off">
+<label for="catbox-key">Catbox userhash (optional)</label><input type="password" id="catbox-key" data-upload-setting="catboxUserhash" autocomplete="off">
+<label for="imgbb-key">ImgBB API key</label><input type="password" id="imgbb-key" data-upload-setting="imgbbApiKey" autocomplete="off">
+<label for="litterbox-expiry">Litterbox expiry</label><select id="litterbox-expiry" data-upload-setting="uploadLitterboxExpiry"><option value="1h">1 hour</option><option value="12h">12 hours</option><option value="24h">24 hours</option><option value="72h">72 hours</option></select>
+<p>Auto picks a host before sending the file. A failed request won’t switch hosts.</p>
+<button type="button" id="save-btn" disabled>Save upload settings</button></details>
 </main>
-<div id="popup-note" role="status">Open an osu! beatmap discussion page for the full workspace.</div>
+<footer class="popup-footer"><p id="popup-note" role="status"></p><button type="button" id="replay-onboarding">Show tour</button></footer>
+<script src="upload_preferences.js"></script>
+<script src="runtime_read.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>

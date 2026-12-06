@@ -22,10 +22,7 @@
  async function fetchOsuMetadata(set){
    const id=set.beatmaps?.find(b=>Number.isSafeInteger(Number(b.id)))?.id;
    if(!id)throw Error('No difficulty ID is available to read an .osu file.');
-   const response=await fetch(`https://osu.ppy.sh/osu/${id}`,{credentials:'same-origin',signal:AbortSignal.timeout(12000)});
-   if(!response.ok)throw Error(`Raw .osu is unavailable (${response.status}). The page metadata remains available.`);
-   const ct=response.headers.get('content-type')||'';
-   const text=await response.text();if(text.length>4e6||/^\s*<!doctype|^\s*<html/i.test(text)||!text.includes('[Metadata]'))throw Error('The response was not a valid text .osu metadata file.');
+   const text=await window.KmhBeatmapFile.read(Number(id));
    const fields=parseOsuMetadata(text);
    if(!fields.Title&&!fields.Artist)throw Error('No Title or Artist was found in raw .osu metadata.');
    return {beatmap_id:id,fields,source:'raw .osu difficulty file (verified contents; not a music credit verification)'};
@@ -38,7 +35,7 @@
   const m=metadata(set);let value,mime,name;if(format==='txt'){value=[`Artist: ${m.artist.romanised}`,`ArtistUnicode: ${m.artist.original}`,`Title: ${m.title.romanised}`,`TitleUnicode: ${m.title.original}`,`Source: ${m.source}`,`Tags: ${m.tags_raw}`,`BeatmapsetID: ${set.id}`].join('\n');mime='text/plain';name=`${set.id}-metadata.txt`;}
   else{value=JSON.stringify(m,null,2);mime='application/json';name=`${set.id}-metadata.json`;}downloadBlob(new Blob([value],{type:mime}),name);
  }
- function buildMenu(host,set,downloadButton){const u=urls(set),wrap=$('section','kmh111-dl-menu');wrap.hidden=true;wrap.setAttribute('aria-label','Beatmap download options');
+ function buildMenu(set,downloadButton){const u=urls(set),wrap=$('section','kmh111-dl-menu');wrap.hidden=true;wrap.setAttribute('aria-label','Beatmap download options');
   const title=$('div','kmh111-dl-heading');title.append($('strong',null,'Downloads & metadata'),$('small',null,`Beatmapset #${set.id}`));wrap.append(title);
   const grid=$('div','kmh111-dl-grid');
   const full=$('div','kmh111-dl-group');full.append($('h4',null,'Beatmapset (.osz)'));arow(full,'Official download',u.official,'Signed-in osu!web · video availability varies');arow(full,'Official · no video',u.officialNoVideo,'Requests the no-video variant');arow(full,'Mirror · full',u.mirror,'Hinai multi-source mirror · opens externally');arow(full,'Mirror · no video',u.mirrorNoVideo,'Alternative for pending / graveyard where available');arow(full,'Nerinyan mirror',`https://nerinyan.moe/`,'Open mirror site · search by set ID');grid.append(full);
@@ -55,28 +52,43 @@
   const trigger=$('button','kmh111-dl-toggle');trigger.type='button';trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','kmh111-download-popover');trigger.setAttribute('title','More download and export options');trigger.setAttribute('aria-label','More download and export options');trigger.innerHTML='<span class="fas fa-plus" aria-hidden="true"></span>';
   wrap.id='kmh111-download-popover';wrap.dataset.kmhSetId=String(set.id);
   trigger.onclick=()=>window.Kmh111Popover?.show?.(trigger,wrap,{preferred:'side'});
-  // Keep Download | osu!direct | + even if both injectors run in either order.
-  const direct=downloadButton?.nextElementSibling?.matches?.('.kmh-osu-direct-btn') ? downloadButton.nextElementSibling : null;
-  (direct || downloadButton)?.insertAdjacentElement('afterend',trigger);
+  downloadButton.insertAdjacentElement('afterend',trigger);
   if(downloadButton?.classList.contains('custom-download-btn'))downloadButton.parentElement.classList.add('kmh111-has-download-toggle');
   return {wrap,trigger};
  }
+ function clearMenu(keep) {
+  const menu=document.getElementById('kmh111-download-popover');
+  if (!keep && menu) {
+   if (window.Kmh111Popover?.isOpen(menu)) window.Kmh111Popover.close();
+   menu.remove();
+  }
+  document.querySelectorAll('.kmh111-dl-toggle').forEach(trigger => { if (trigger !== keep) trigger.remove(); });
+  document.querySelectorAll('.kmh111-download-action-row').forEach(row => {
+   if (!row.contains(keep)) row.classList.remove('kmh111-download-action-row', 'kmh111-has-download-toggle');
+  });
+ }
  function reconcile(){
+  if (!/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname) || !isModHelperFeatureEnabled('discussionDownload')) {
+   clearMenu();
+   return;
+  }
   const set=beatmapset(),id=canonicalId();
-  if(!id||!set||set.id!==id)return;
-  if(!/\/discussion(?:\/|$)/.test(location.pathname)){document.querySelectorAll('.kmh111-dl-toggle,.kmh111-dl-menu').forEach(n=>n.remove());document.querySelectorAll('.kmh111-download-action-row').forEach(n=>n.classList.remove('kmh111-download-action-row'));return;}
-  document.querySelectorAll('.kmh111-dl-menu').forEach(x=>{if(x.dataset.kmhSetId!==String(id))x.remove();});
-  const matching=document.querySelector(`.kmh111-dl-toggle[data-set-id="${id}"]`);
-  if(matching?.isConnected){return;}
-  const button=[...document.querySelectorAll('a.btn-osu-big')].find(a=>a.href?.includes(`/beatmapsets/${id}/download`))||document.querySelector('.custom-download-btn');
-  if(!button)return;
-  // Front-page hero layouts have too many native button variations.
-  // Limit extra controls to the discussion panel, leaving the Info hero untouched.
-  if(!/\/discussion(?:\/|$)/.test(location.pathname)){document.querySelectorAll('.kmh111-dl-toggle,.kmh111-dl-menu').forEach(el=>el.remove());return;}
-  const nativeParent=button.parentElement;
-  const {trigger}=buildMenu(document.body,set,button);trigger.dataset.setId=String(id);
-  // Do not reparent or override the native Download anchor.
-  if(nativeParent)nativeParent.classList.add('kmh111-download-action-row');
+  const button=[...document.querySelectorAll('a.btn-osu-big')].find(a =>
+   a.origin === location.origin && a.pathname === `/beatmapsets/${id}/download`);
+  if (!set || set.id !== id || !button) {
+   clearMenu();
+   return;
+  }
+  const next=button.nextElementSibling;
+  // Turbo can restore a clone of our trigger without its click handler.
+  const matching=next?.matches(`.kmh111-dl-toggle[data-set-id="${id}"]`) && typeof next.onclick === 'function' ? next : null;
+  clearMenu(matching);
+  if (matching) return;
+  const {trigger}=buildMenu(set,button);
+  trigger.dataset.setId=String(id);
+  if (!button.parentElement.classList.contains('kmh111-download-action-row')) {
+   button.parentElement.classList.add('kmh111-download-action-row');
+  }
  }
  window.Kmh111Download={reconcile,metadata,parseOsuMetadata,fetchOsuMetadata,urls,exportMetadata};
 })();

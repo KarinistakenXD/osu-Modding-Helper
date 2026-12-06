@@ -37,7 +37,7 @@
       }
       copy.append(line);
     }else{
-      copy.append(node('strong',null,'Some personal tools require osu! login.'));
+      copy.append(node('strong',null,'See your modposts and replies'));
       const link=node('button','kmh-account-notice-connect','Connect osu!');link.type='button';
       link.addEventListener('click',()=>{
         dismiss();const opener=document.querySelector('.kmh-entry-main')||document.querySelector('[data-kmh-open-settings]');

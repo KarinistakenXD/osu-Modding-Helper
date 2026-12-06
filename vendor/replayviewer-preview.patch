@@ -1,0 +1,2882 @@
+diff --git a/src/analyze.ts b/src/analyze.ts
+index 0aeff48..4f950c7 100644
+--- a/src/analyze.ts
++++ b/src/analyze.ts
+@@ -100,7 +100,7 @@ export function analyzeReplay(beatmap: BeatmapData, replay: ReplayData): ReplayA
+     return {
+       mode, modDiff,
+       hitResults:  results,
+-      scoreFrames: modDiff.isLazer
++      scoreFrames: modDiff.isLazer || (modDiff.mods & (1 << 29)) !== 0
+         ? computeTaikoScoreV2Timeline(scored, modDiff)
+         : computeTaikoScoreV1Timeline(scored, modDiff),
+       accFrames:   computeTaikoAccTimeline(results),
+@@ -133,7 +133,7 @@ export function analyzeReplay(beatmap: BeatmapData, replay: ReplayData): ReplayA
+     mode, modDiff,
+     hitResults:  results,
+     scoreFrames: computeManiaScoreTimeline(results, objects, modDiff),
+-    accFrames:   computeManiaAccTimeline(results, modDiff),
++    accFrames:   computeManiaAccTimeline(results, modDiff, objects),
+     comboFrames: computeManiaComboTimeline(results, objects, modDiff),
+     urTimeline:  computeManiaURTimeline(objects, results, modDiff),
+   };
+diff --git a/src/parsers/BeatmapSetLoader.ts b/src/parsers/BeatmapSetLoader.ts
+index 9cbf2fc..2560f6f 100644
+--- a/src/parsers/BeatmapSetLoader.ts
++++ b/src/parsers/BeatmapSetLoader.ts
+@@ -105,13 +105,12 @@ export function extractBackgroundFilename(osuText: string): string {
+  * video-byte extraction, both off by default.
+  */
+ export async function loadBeatmapSet(
+-  buffer: ArrayBuffer,
++  files: Unzipped,
+   targetHash: string,
+   audioCtx: AudioContext,
+   fetchOsuOverride?: () => Promise<Uint8Array>,
+   opts: LoadBeatmapSetOptions = {},
+ ): Promise<BeatmapSetContents> {
+-  const files = await unzipAsync(new Uint8Array(buffer));
+ 
+   const byName = new Map<string, Uint8Array>();
+   // Full-path index for storyboard lookups: `sb/fg/x.png` and `sb/bg/x.png` share a basename.
+@@ -166,12 +165,13 @@ export async function loadBeatmapSet(
+   const osuBytes = matchedBytes;
+   const osuText  = new TextDecoder('utf-8').decode(osuBytes);
+ 
+-  const audioFilename = extractAudioFilename(osuText).toLowerCase();
++  const audioFilename = extractAudioFilename(osuText).replace(/\\/g, '/').toLowerCase();
++  const audioBasename = audioFilename.split('/').pop() ?? '';
+   const bgFilename    = extractBackgroundFilename(osuText).toLowerCase();
+ 
+   let audioBuffer: AudioBuffer | null = null;
+   if (audioFilename !== '') {
+-    const audioBytes = byName.get(audioFilename);
++    const audioBytes = byPath.get(audioFilename) ?? byName.get(audioBasename);
+     if (audioBytes !== undefined) {
+       try {
+         const copy = audioBytes.buffer.slice(
+@@ -208,7 +208,7 @@ export async function loadBeatmapSet(
+   const soundEntries = Object.entries(files).filter(([p]) => {
+     const lower = p.toLowerCase();
+     const basename = (lower.split('/').pop() ?? lower);
+-    if (basename === audioFilename) return false;
++    if (basename === audioBasename) return false;
+     return lower.endsWith('.wav') || lower.endsWith('.mp3') || lower.endsWith('.ogg');
+   });
+ 
+diff --git a/src/parsers/SkinLoader.ts b/src/parsers/SkinLoader.ts
+index 5bf5ab3..a660ebb 100644
+--- a/src/parsers/SkinLoader.ts
++++ b/src/parsers/SkinLoader.ts
+@@ -54,7 +54,7 @@ function applyManiaKey(s: ManiaSkinSection, key: string, val: string): void {
+   // fallback filename.
+   if (
+     /^(NoteImage|KeyImage)\d+/i.test(key) ||
+-    /^Stage(Hint|Light)$/i.test(key) ||
++    /^Stage(Hint|Light|Left|Right)$/i.test(key) ||
+     /^Lighting[NL]$/i.test(key)
+   ) {
+     s.imageLookups[key.toLowerCase()] = val.replace(/\\/g, '/').toLowerCase();
+@@ -82,7 +82,7 @@ function applyManiaKey(s: ManiaSkinSection, key: string, val: string): void {
+   }
+ 
+   if (/^ColourColumnLine$/i.test(key))   { const c = rgbaFromCsv(val); if (c) s.colourColumnLine = c; return; }
+-  if (/^JudgementLineColour$/i.test(key)){ const c = rgbaFromCsv(val); if (c) s.judgementLineColour = c; return; }
++  if (/^(JudgementLineColour|ColourJudgementLine)$/i.test(key)){ const c = rgbaFromCsv(val); if (c) s.judgementLineColour = c; return; }
+ 
+   if (/^HitPosition$/i.test(key))            { const n = parseFloat(val); if (Number.isFinite(n)) s.hitPosition = n; return; }
+   if (/^ColumnWidth$/i.test(key))            { s.columnWidth      = parseNumberList(val); return; }
+@@ -104,7 +104,7 @@ function applyManiaKey(s: ManiaSkinSection, key: string, val: string): void {
+   if (/^LightFramePerSecond$/i.test(key))    { const n = parseFloat(val); if (Number.isFinite(n)) s.lightFramePerSecond = n; return; }
+ }
+ 
+-function parseSkinIni(text: string): SkinConfig {
++export function parseSkinIni(text: string): SkinConfig {
+   const sparse: (string | undefined)[] = [];
+   let hitCircleOverlap = -2;
+   let hitCirclePrefix = 'default';
+@@ -115,6 +115,7 @@ function parseSkinIni(text: string): SkinConfig {
+   let sliderTrackOverride: string | null = null;
+   let allowSliderBallTint = false;
+   let name = '';
++  let animationFramerate: number | undefined;
+   // empty == unspecified; osu!stable treats as '1.0'
+   let version = '';
+   let section = '';
+@@ -158,6 +159,7 @@ function parseSkinIni(text: string): SkinConfig {
+ 
+     if (section === '[general]') {
+       if (/^Name$/i.test(key)) name = val;
++      else if (/^AnimationFramerate$/i.test(key) && Number.isFinite(+val) && +val>0) animationFramerate=Math.min(120,+val);
+       else if (/^Version$/i.test(key)) version = val;
+       else if (/^AllowSliderBallTint$/i.test(key)) allowSliderBallTint = parseBool(val);
+     } else if (section === '[colours]') {
+@@ -208,6 +210,7 @@ function parseSkinIni(text: string): SkinConfig {
+     name,
+     version,
+     maniaSections,
++    animationFramerate,
+   };
+ }
+ 
+@@ -368,7 +371,7 @@ export function mergeSkinAssets(base: SkinAssets, overlay: SkinAssets): SkinAsse
+   // legacy font fallback works the same way per `LegacySkinExtensions`).
+   const overlayFamilyRoots = new Set<string>();
+   const stemOf = (key: string): string => key.replace(/@2x\.png$|\.png$/i, '').toLowerCase();
+-  const familyOf = (stem: string): string => stem.replace(/-\d+$/, '');
++  const familyOf = (stem: string): string => /^sliderb\d*$/.test(stem)?'sliderb':stem.replace(/-\d+$/, '');
+   for (const key of overlay.images.keys()) {
+     const stem = stemOf(key);
+     overlayStems.add(stem);
+@@ -382,6 +385,7 @@ export function mergeSkinAssets(base: SkinAssets, overlay: SkinAssets): SkinAsse
+   const mergedImages = new Map<string, ImageBitmap>();
+   for (const [key, val] of base.images) {
+     const stem = stemOf(key);
++    if(overlayFamilyRoots.has('sliderb')&&/^sliderb-(nd|spec)$/.test(stem))continue;
+     if (overlayStems.has(stem)) continue;
+     if (overlayFamilyRoots.has(familyOf(stem))) continue;
+     mergedImages.set(key, val);
+diff --git a/src/player/AudioSync.ts b/src/player/AudioSync.ts
+index e1b7dee..a16f4ba 100644
+--- a/src/player/AudioSync.ts
++++ b/src/player/AudioSync.ts
+@@ -1,12 +1,12 @@
++import { stretchReader } from './TimeStretch.js';
++import { stretchAudioBuffer } from './stretchClient.js';
+ import type { BeatmapData, HitResult, HitSample } from '../types/index.js';
+ import type { ComboFrame } from '../renderer/HUDRenderer.js';
+ import type { TaikoInputEvent } from '../rulesets/taiko/input.js';
+ import { computeHitsoundSchedule, resolveSample, lookupEffectSound, lookupStoryboardSample } from './hitsoundSchedule.js';
+ import type { PendingSound } from './hitsoundSchedule.js';
+ import type { StoryboardSample } from '../storyboard/types.js';
+-// Pitch-preserved tempo stretch (WSOLA). DT/HT pre-stretch the decoded buffer once at
+-// construction, then play it via a sample-accurate-seeking buffer source.
+-import { timeStretch } from './TimeStretch.js';
++// Pitch-preserved tempo stretch (WSOLA), cached per decoded song and tempo.
+ 
+ /**
+  * Snapshot of every input needed to reproduce this session's audio offline (e.g. rendering
+@@ -42,7 +42,7 @@ export interface MixdownInputs {
+ 
+ /** Look-ahead horizon for pending hitsound flushes (seconds of ctx time). */
+ const FLUSH_HORIZON_S = 2.0;
+-/** Interval between look-ahead flushes (ms). Must be < FLUSH_HORIZON_S × 1000. */
++/** Interval between look-ahead flushes (ms). Must be < FLUSH_HORIZON_S Ã— 1000. */
+ const FLUSH_INTERVAL_MS = 500;
+ 
+ /**
+@@ -57,10 +57,30 @@ const SAMPLE_CONCURRENCY = 2;
+ /**
+  * Live audio engine for a replay session: plays the song and schedules every hitsound on
+  * one shared AudioContext, and exposes that hardware clock as the playback time source.
+- * `currentTimeMs` returns presentation time in ms (beatmapMs = presMs × speed + introOffsetMs);
++ * `currentTimeMs` returns presentation time in ms (beatmapMs = presMs Ã— speed + introOffsetMs);
+  * song and hitsounds are locked to the same AudioContext clock so they can never drift apart.
+  * Owns its gain nodes and audio sources, but NOT the AudioContext (see `destroy`).
+  */
++const stretchedAudio = new WeakMap<AudioBuffer, Map<number, Promise<AudioBuffer>>>();
++// Short clips can reuse whole buffers. Longer songs feed the same stretcher during playback.
++const CACHED_STRETCH_SECONDS = 10;
++
++function bufferAtTempo(input: AudioBuffer, tempo: number, ctx: BaseAudioContext): Promise<AudioBuffer> {
++  if (tempo === 1 || Math.max(input.duration, input.duration / tempo) > CACHED_STRETCH_SECONDS) return Promise.resolve(input);
++  let cache = stretchedAudio.get(input);
++  if (cache === undefined) { cache = new Map(); stretchedAudio.set(input, cache); }
++  const existing = cache.get(tempo);
++  if (existing !== undefined) { cache.delete(tempo); cache.set(tempo, existing); return existing; }
++  // Keep the last two rates, shared across difficulty reloads of the same decoded song.
++  while (cache.size >= 2) cache.delete(cache.keys().next().value!);
++  const pending = stretchAudioBuffer(input, tempo, ctx).catch(error => {
++    if (cache!.get(tempo) === pending) cache!.delete(tempo);
++    throw error;
++  });
++  cache.set(tempo, pending);
++  return pending;
++}
++
+ export class AudioSync {
+   private readonly ctx: AudioContext;
+   private readonly songBuffer: AudioBuffer | null;
+@@ -81,9 +101,9 @@ export class AudioSync {
+   // skip std slider-edge walk or a converted Mode:0 .osu played as taiko/mania/catch
+   // sprays phantom slider edges.
+   private readonly mode: 0 | 1 | 2 | 3;
+-  // Mania-only: sourceIndex → HitSample. Holds aren't indexed in beatmap.hitObjects, so
++  // Mania-only: sourceIndex â†’ HitSample. Holds aren't indexed in beatmap.hitObjects, so
+   // the std fallback to `this.beatmap.hitObjects[result.objectIndex]` can't resolve a
+-  // HoldNote head's sample — this map closes that gap.
++  // HoldNote head's sample â€” this map closes that gap.
+   private readonly maniaSamples: ReadonlyMap<number, HitSample> | null;
+   // Taiko-only: presses that hit no object, so the drum can sound a bare don/kat for
+   // empty-section / warm-up taps on top of the note-tied hitsounds. Null for std/mania.
+@@ -91,7 +111,7 @@ export class AudioSync {
+   // Displayed combo timeline; gates the combo-break sound on osu!'s > 20 rule (std/mania).
+   private readonly comboFrames: readonly ComboFrame[];
+   // Lazer-default hitsounds (the ppy/osu-resources wavs), used as the cascade fallback
+-  // below skin lookups and above synth. Only these defaults fill gaps — a skin's own
++  // below skin lookups and above synth. Only these defaults fill gaps â€” a skin's own
+   // files are never substituted from elsewhere.
+   private readonly lazerDefaultSounds: ReadonlyMap<string, AudioBuffer> | null;
+   // Storyboard `Sample` events (see `playableStoryboardSamples`); they follow the storyboard
+@@ -99,29 +119,31 @@ export class AudioSync {
+   // archive's files (then the skin's) with no synth proxy and no concurrency cap.
+   private readonly _storyboardSamples: readonly StoryboardSample[] | null;
+   private _storyboardOn: boolean;
+-  // NC vs DT/HT: NC pitch-shifts the raw buffer (playbackRate = speed); DT/HT preserve pitch by
+-  // playing a pre-stretched buffer (SoundTouch WSOLA) at rate 1 — same as the offline mixdown.
++  // NC retains mod pitch through source rate; manual tempo is pitch-preserved for every mod.
+   private readonly _isNC: boolean;
+-  // User playback rate (presentation control, not a mod): scales the wall-clock→
+-  // presentation-time slope and the song source's playbackRate multiplicatively on top of the
+-  // mod speed. Pitched (no pitch preservation). Never reaches judgement/score or the
+-  // mixdown snapshot. Floor 0.1 guards the divisions in _startSong/_flushPendingSounds.
++  // Manual rate can use direct slowdown or pitch-preserving stretch.
+   private _userRate: number;
++  private _preserveManualPitch = true;
++  private _rateGen = 0;
++  private _destroyed = false;
+ 
+   private readonly synthCache = new Map<string, AudioBuffer>();
+   private readonly songGain: GainNode;
+   private readonly effectsGain: GainNode;
+ 
+-  // What we actually feed the buffer source: the raw decoded buffer for nomod/NC, or a
+-  // pitch-preserved pre-stretched copy for DT/HT. `_playRate` is the playbackRate to pair it
+-  // with (speed for the raw buffer — pitched, correct for NC; 1 for the pre-stretched buffer).
+-  private readonly _playBuffer: AudioBuffer | null;
+-  private readonly _playRate: number;
++  // Mod and manual rates split between PCM stretching and source playback rate.
++  private _playBuffer: AudioBuffer | null;
++  private get _playRate(): number {
++    return (this._isNC ? this.speed : 1) * (this._preserveManualPitch ? 1 : this._userRate);
++  }
++  private _bufferTempo = 1;
+ 
++  private readonly songChunks = new Set<AudioBufferSourceNode>();
+   private activeSong: AudioBufferSourceNode | null = null;
+ 
+   private activeHitsounds: AudioBufferSourceNode[] = [];
+   private _isPlaying = false;
++  private _playRequested = false;
+   private _presTimeAtStart = 0;
+   private _ctxTimeAtStart = 0;
+   private _pausedPresTime = 0;
+@@ -132,12 +154,11 @@ export class AudioSync {
+   private _pendingSoundIdx = 0;
+   private _flushTimer: ReturnType<typeof setInterval> | null = null;
+ 
+-  // Per-sample voice tracker (key = resolved sample identity → active voices sorted
++  // Per-sample voice tracker (key = resolved sample identity â†’ active voices sorted
+   // by start). Enforces the BASS concurrency cap; rebuilt each schedule.
+   private _sampleVoices: Map<string, { when: number; endWhen: number; src: AudioBufferSourceNode }[]> | null = null;
+ 
+-  // Bumped on start/stop. playFrom captures it and bails if it changed across the only await
+-  // (ctx.resume()), so a pause/seek landing mid-resume can't start a song that should be stopped.
++  // Cancels pending preparation/resume when pause, seek, rate selection or disposal wins.
+   private _playGen = 0;
+ 
+   constructor(options: {
+@@ -189,28 +210,11 @@ export class AudioSync {
+     this.effectsGain.connect(options.ctx.destination);
+ 
+     this._isNC = options.isNC ?? false;
+-    this._userRate = Math.max(0.1, Math.min(2, options.userRate ?? 1));
+-
+-    // DT/HT (pitch-preserved, non-NC): pre-stretch the decoded buffer ONCE here via WSOLA,
+-    // then play it at rate 1 with a sample-accurate-seeking AudioBufferSourceNode. A buffer
+-    // source is used rather than an HTMLMediaElement because encoded-stream seeking is
+-    // inaccurate on VBR MP3s (a Xing-TOC seek can land ~1s off on a long file).
+-    // nomod plays the raw buffer at rate 1; NC plays it at rate = speed (pitched, intended).
+-    // The stretch is synchronous (~1–2s for a full song) but runs once at construction;
+-    // speed is fixed per instance so it never re-runs mid-playback.
++    this._userRate = Number.isFinite(options.userRate) ? Math.max(0.1, Math.min(2, options.userRate!)) : 1;
++
++    // Preparation is deferred until playback/rate selection, and reused across seeks.
+     this._playBuffer = this.songBuffer;
+-    this._playRate   = this.speed;
+-    if (this.speed !== 1 && !this._isNC && this.songBuffer !== null) {
+-      try {
+-        this._playBuffer = timeStretch(this.songBuffer, this.speed, this.ctx);
+-        this._playRate   = 1;
+-      } catch (err) {
+-        // WSOLA failed — fall back to pitched playback (like NC) so sync still holds.
+-        console.warn('[AudioSync] DT/HT time-stretch failed; falling back to pitched playback', err);
+-        this._playBuffer = this.songBuffer;
+-        this._playRate   = this.speed;
+-      }
+-    }
++
+   }
+ 
+   setSongVolume(v: number): void {
+@@ -228,7 +232,7 @@ export class AudioSync {
+ 
+   /**
+    * Toggle "Beatmap Hitsounds" live. Flips which sound map backs every resolved sample;
+-   * the PendingSound schedule is identity-only, so nothing about it changes — only the
++   * the PendingSound schedule is identity-only, so nothing about it changes â€” only the
+    * buffer the resolver picks. If playing, reschedule hitsounds from the current position
+    * (song clock untouched) so the change is audible on the next hit instead of after the
+    * ~2s look-ahead window rolls over.
+@@ -240,7 +244,7 @@ export class AudioSync {
+   }
+ 
+   /**
+-   * Toggle storyboard samples live — the audio half of `RenderOptions.showStoryboard`; hosts
++   * Toggle storyboard samples live â€” the audio half of `RenderOptions.showStoryboard`; hosts
+    * set both. Off drops them from the schedule (and from `getMixdownInputs`); a running sample
+    * stops at once, as lazer stops long storyboard samples when playback is disabled.
+    */
+@@ -298,35 +302,48 @@ export class AudioSync {
+   }
+ 
+   get isPlaying(): boolean { return this._isPlaying; }
++  get songPitchPreserved(): boolean { return !this._isNC; }
++  get userRate(): number { return this._userRate; }
+ 
+   /**
+    * Current presentation time (ms). Plain linear clock for every mode: the song is an
+    * AudioBufferSourceNode started at `_ctxTimeAtStart` and its buffer advances at a constant
+    * rate, so presentation time is an exact linear function of the AudioContext hardware
+-   * clock — monotonic and smooth by construction, with no slewing or jitter absorption needed.
++   * clock â€” monotonic and smooth by construction, with no slewing or jitter absorption needed.
+    */
+   get currentTimeMs(): number {
+     if (!this._isPlaying) return this._pausedPresTime;
+     return this._presTimeAtStart + (this.ctx.currentTime - this._ctxTimeAtStart) * 1000 * this._userRate;
+   }
+ 
++  private _tempoAtRate(rate: number, preservePitch = this._preserveManualPitch): number {
++    return (this._isNC ? 1 : this.speed) * (preservePitch ? rate : 1);
++  }
++
+   /**
+-   * Set the user playback rate (clamped to 0.1..2). Deliberately does NOT restart the song
+-   * (no async, no _playGen races — pattern-matches setSongVolume, not seekTo). If playing,
+-   * re-anchor first so the clock is continuous across the slope change; the still-playing
+-   * source briefly runs at the old rate while the clock ticks at the new one — callers
+-   * should immediately follow with a seek-in-place (seekTo to the current position), which
+-   * restarts everything through the standard gen-guarded path.
++   * Prepare a manual tempo (0.1..2), then switch source and hitsounds
++   * together at the current hardware-clock position. Await this; no extra seek is needed.
++   * Failed preparation preserves the previous rate. Only the latest request can apply.
+    */
+-  setUserRate(rate: number): void {
++  async setUserRate(rate: number, preservePitch = this._preserveManualPitch): Promise<void> {
++    if (!Number.isFinite(rate)) throw new RangeError('Playback rate must be finite.');
+     const r = Math.max(0.1, Math.min(2, rate));
+-    if (r === this._userRate) return;
+-    if (this._isPlaying) {
+-      const pres = this.currentTimeMs; // read with OLD rate
+-      this._presTimeAtStart = pres;
+-      this._ctxTimeAtStart  = this.ctx.currentTime;
+-    }
++    const generation = ++this._rateGen;
++    const tempo = this._tempoAtRate(r, preservePitch);
++    if (r === this._userRate && tempo === this._bufferTempo && preservePitch === this._preserveManualPitch) return;
++    const buffer = this.songBuffer === null ? null : await bufferAtTempo(this.songBuffer, tempo, this.ctx);
++    if (generation !== this._rateGen || this._destroyed) return;
++    const pres = this.currentTimeMs;
++    const playing = this._isPlaying;
++    if (playing) this._stopAll();
++    this._playBuffer = buffer;
++    this._bufferTempo = tempo;
+     this._userRate = r;
++    this._preserveManualPitch = preservePitch;
++    this._pausedPresTime = pres;
++    this._presTimeAtStart = pres;
++    this._ctxTimeAtStart = this.ctx.currentTime;
++    if (playing) { this._startSong(pres); this._scheduleHitsounds(pres); }
+   }
+ 
+   /** Clock function suitable for `Player.setClockFn`, so the playback loop follows the audio clock. */
+@@ -336,29 +353,48 @@ export class AudioSync {
+ 
+   /** Start (or restart) playback from a presentation time (ms). Resumes the AudioContext if suspended. */
+   async playFrom(presMs: number): Promise<void> {
+-    if (this._isPlaying) this._stopAll();
++    if (this._destroyed) return;
+     const myGen = ++this._playGen;
+-    await this.ctx.resume();
+-    if (myGen !== this._playGen) return;
+-
+-    this._presTimeAtStart = presMs;
+-    this._ctxTimeAtStart  = this.ctx.currentTime;
+-    this._isPlaying       = true;
+-    this._startSong(presMs);
+-    this._scheduleHitsounds(presMs);
++    this._playRequested = true;
++    try {
++      await this.ctx.resume();
++      if (myGen !== this._playGen || this._destroyed) return;
++      if (this.ctx.state !== 'running') throw new Error('Audio is suspended. Try Play again.');
++      while (myGen === this._playGen && !this._destroyed) {
++        const tempo = this._tempoAtRate(this._userRate);
++        const buffer = this.songBuffer === null ? null : await bufferAtTempo(this.songBuffer, tempo, this.ctx);
++        if (myGen !== this._playGen || this._destroyed) return;
++        // A rate change may finish while this seek prepares; use the applied tempo before starting.
++        if (tempo !== this._tempoAtRate(this._userRate)) continue;
++        if (this._isPlaying) this._stopAll();
++        this._playBuffer = buffer;
++        this._bufferTempo = tempo;
++        this._presTimeAtStart = presMs;
++        this._ctxTimeAtStart = this.ctx.currentTime;
++        this._isPlaying = true;
++        this._startSong(presMs);
++        this._scheduleHitsounds(presMs);
++        return;
++      }
++    } catch (error) {
++      if (myGen === this._playGen) this._playRequested = this._isPlaying;
++      throw error;
++    }
+   }
+ 
+   pause(): void {
+     // Bump unconditionally so a playFrom mid-resume (see _playGen) bails instead of starting.
+     this._playGen++;
++    this._playRequested = false;
+     if (this._isPlaying) this._pausedPresTime = this.currentTimeMs;
+     this._stopAll();
+     this._isPlaying = false;
+   }
+ 
+   async seekTo(presMs: number): Promise<void> {
+-    const wasPlaying = this._isPlaying;
+-    if (wasPlaying) {
++    this._playGen++;
++    const wasPlaying = this._playRequested;
++    if (this._isPlaying) {
+       this._stopAll();
+       this._isPlaying = false;
+     }
+@@ -366,9 +402,14 @@ export class AudioSync {
+     if (wasPlaying) await this.playFrom(presMs);
+   }
+ 
+-  /** Stop everything and disconnect the gain nodes. Does NOT close the AudioContext — the caller owns it and may share it across sessions. */
++  /** Stop everything and disconnect the gain nodes. Does NOT close the AudioContext â€” the caller owns it and may share it across sessions. */
+   destroy(): void {
++    this._destroyed = true;
++    this._playRequested = false;
++    this._rateGen++;
++    this._playGen++;
+     this._stopAll();
++    this._isPlaying = false;
+     this.songGain.disconnect();
+     this.effectsGain.disconnect();
+   }
+@@ -377,28 +418,71 @@ export class AudioSync {
+     if (this._playBuffer === null) return;
+     const beatmapMs = presMs * this.speed + this.introOffsetMs;
+ 
++    if (this._bufferTempo !== 1 && this._playBuffer === this.songBuffer) {
++      this._streamSong(this._playBuffer, beatmapMs);
++      return;
++    }
++
+     const source = this.ctx.createBufferSource();
+     source.buffer = this._playBuffer;
+-    source.playbackRate.value = this._playRate * this._userRate;
++    source.playbackRate.value = this._playRate;
+     source.connect(this.songGain);
+ 
+     if (beatmapMs < 0) {
+       // Seek/lead-in predates the song start: delay the source (in real time) instead of
+-      // seeking. (−beatmapMs ms of beatmap time = −beatmapMs/(1000·speed·userRate) real seconds.)
++      // seeking. (âˆ’beatmapMs ms of beatmap time = âˆ’beatmapMs/(1000Â·speedÂ·userRate) real seconds.)
+       const delayS = -beatmapMs / (1000 * this.speed * this._userRate);
+       source.start(this._ctxTimeAtStart + delayS, 0);
+     } else {
+-      // Beatmap time → position in the play buffer. The raw buffer (nomod/NC) runs at
+-      // playbackRate = speed, so 1 buffer-second = 1 source-second → offset = beatmapMs/1000.
+-      // The pre-stretched DT/HT buffer runs at rate 1 and is already length/speed, so the same
+-      // beatmap time sits at beatmapMs/1000/speed. `_playRate / speed` unifies both (1 vs 1/speed).
+-      const offsetS = (beatmapMs / 1000) * (this._playRate / this.speed);
+-      source.start(this._ctxTimeAtStart, Math.min(offsetS, this._playBuffer.duration - 0.001));
++      // Map time indexes the stretched PCM; NC source pitch is already separate.
++      const offsetS = beatmapMs / (1000 * this._bufferTempo);
++      if (offsetS >= this._playBuffer.duration) { source.disconnect(); return; }
++      source.start(this._ctxTimeAtStart, offsetS);
+     }
+ 
+     this.activeSong = source;
+   }
+ 
++  private _streamSong(song: AudioBuffer, beatmapMs: number): void {
++    const sr = song.sampleRate;
++    const tempo = this._bufferTempo;
++    const left = song.getChannelData(0), right = song.getChannelData(song.numberOfChannels > 1 ? 1 : 0);
++    let when = this._ctxTimeAtStart + Math.max(0, -beatmapMs) / (1000 * tempo * this._playRate);
++    let start = Math.max(0, Math.round(beatmapMs * sr / 1000));
++    let read = stretchReader(left, right, sr, tempo, start);
++    let remaining = Math.round((song.length - start) / tempo);
++    const queue = () => {
++      // If the tab was throttled, resume at the current map time.
++      const late = this.ctx.currentTime - when;
++      if (late > 0.05) {
++        const skipped = Math.round(late * sr * this._playRate);
++        remaining -= skipped;
++        start = song.length - Math.round(remaining * tempo);
++        read = stretchReader(left, right, sr, tempo, start);
++        when = this.ctx.currentTime;
++      }
++      if (remaining <= 0) return;
++      const frames = Math.min(remaining, Math.ceil(sr * this._playRate));
++      const buffer = this.ctx.createBuffer(2, frames, sr);
++      read(buffer.getChannelData(0), buffer.getChannelData(1));
++      const source = this.ctx.createBufferSource();
++      source.buffer = buffer;
++      source.playbackRate.value = this._playRate;
++      source.connect(this.songGain);
++      this.songChunks.add(source);
++      source.onended = () => {
++        if (!this.songChunks.delete(source)) return;
++        source.disconnect();
++        queue();
++      };
++      source.start(when);
++      when += frames / (sr * this._playRate);
++      remaining -= frames;
++    };
++    queue();
++    queue();
++  }
++
+   // Build queue only; _flushPendingSounds creates nodes lazily within the horizon. The
+   // sorted queue comes from the shared pure builder (computeHitsoundSchedule); this method
+   // owns only the live flush/clock wiring. An offline mixdown calls the same builder and
+@@ -430,8 +514,8 @@ export class AudioSync {
+     const now = this.ctx.currentTime;
+     const horizon = now + FLUSH_HORIZON_S;
+ 
+-    // The song is a constant-rate buffer source anchored at start, so the beatmap↔ctx
+-    // mapping is fixed for the whole playback — anchor hitsounds to that same start
++    // The song is a constant-rate buffer source anchored at start, so the beatmapâ†”ctx
++    // mapping is fixed for the whole playback â€” anchor hitsounds to that same start
+     // reference; no per-flush re-anchoring is needed.
+     const anchorCtxS = this._ctxTimeAtStart;
+     const anchorBeatmapMs = this._presTimeAtStart * this.speed + this.introOffsetMs;
+@@ -471,7 +555,7 @@ export class AudioSync {
+   }
+ 
+   // Spinner bonus sample (one per bonus spin). Silent if the skin ships no spinnerbonus
+-  // file — same policy as combobreak (no default exists for it), no synth proxy.
++  // file â€” same policy as combobreak (no default exists for it), no synth proxy.
+   private _scheduleSpinnerBonus(when: number, volume: number): void {
+     const buf = lookupEffectSound(this._skinOnlySounds, this._activeBeatmapSounds, 'spinnerbonus');
+     if (buf === null) return;
+@@ -538,7 +622,7 @@ export class AudioSync {
+     }
+ 
+     // Emulate BASS's per-sample concurrency cap (override longest-playing). Keyed
+-    // by resolved-sample identity, all modes — matches osu!'s shared audio path.
++    // by resolved-sample identity, all modes â€” matches osu!'s shared audio path.
+     {
+       const key = `${type}|${sampleSet}|${sampleIndex}|${customFile}`;
+       const voices = (this._sampleVoices ??= new Map());
+@@ -562,6 +646,12 @@ export class AudioSync {
+   }
+ 
+   private _stopAll(): void {
++    for (const source of this.songChunks) {
++      source.onended = null;
++      source.stop();
++      source.disconnect();
++    }
++    this.songChunks.clear();
+     if (this.activeSong !== null) {
+       try { this.activeSong.stop(); } catch (_) { /* already ended */ }
+       this.activeSong.disconnect();
+diff --git a/src/player/TimeMapper.ts b/src/player/TimeMapper.ts
+index 991f2b5..cdc6c5e 100644
+--- a/src/player/TimeMapper.ts
++++ b/src/player/TimeMapper.ts
+@@ -18,7 +18,7 @@ export class TimeMapper {
+   constructor(frames: ReplayFrame[], introOffsetMs = 0, outroOffsetMs = 0, speed = 1) {
+     let cumTime = 0;
+     for (const frame of frames) {
+-      if (frame.timeDelta >= 0) cumTime += frame.timeDelta;
++      cumTime += frame.timeDelta;
+     }
+ 
+     this.mapDurationMs = cumTime;
+diff --git a/src/player/TimeStretch.ts b/src/player/TimeStretch.ts
+index 2490715..6b89364 100644
+--- a/src/player/TimeStretch.ts
++++ b/src/player/TimeStretch.ts
+@@ -1,16 +1,14 @@
+ // Pitch-preserved tempo time-stretch of an AudioBuffer, used for DT/HT playback and offline
+-// rendering. Uses SoundTouch's WSOLA Stretch stage (@soundtouchjs/core) — the same algorithm
++// rendering. Uses SoundTouch's WSOLA Stretch stage (@soundtouchjs/core) â€” the same algorithm
+ // family BASS_FX (osu! stable/lazer) and Firefox's `preservesPitch` use, so the output carries
+ // the in-game DT/HT sound character rather than an approximation. NC is NOT stretched (it
+ // pitch-shifts via playbackRate); only non-NC speed changes route through here.
+ //
+-// Measured behaviour: output ≈ input.length/tempo frames at the correct constant rate; start
+-// latency ~3 ms (sub-frame); the residual ~90 ms deficit is a FIXED WSOLA tail drop (song
+-// fade-out), NOT accumulating drift — it stays constant as input length grows, so A/V sync
+-// holds over a full map.
++// Flush the WSOLA tail with silence and crop to round(input.length/tempo), so seeking
++// and the hardware clock keep the original song duration at every selected tempo.
+ //
+-// The core (`timeStretchChannels`) is pure over Float32Array channel data — no AudioBuffer,
+-// no DOM — so the stretch worker (stretchWorker.ts) can run the identical code off the main
++// The core (`timeStretchChannels`) is pure over Float32Array channel data â€” no AudioBuffer,
++// no DOM â€” so the stretch worker (stretchWorker.ts) can run the identical code off the main
+ // thread; `timeStretch` is the synchronous AudioBuffer wrapper (the no-Worker fallback).
+ 
+ import { Stretch } from '@soundtouchjs/core';
+@@ -23,77 +21,57 @@ export interface StretchedChannels {
+ 
+ /**
+  * Time-stretch planar stereo channel data by `tempo` (>1 shortens = DT, <1 lengthens = HT),
+- * preserving pitch. Pass the same array as `L` and `R` for mono (fanned out to stereo —
++ * preserving pitch. Pass the same array as `L` and `R` for mono (fanned out to stereo â€”
+  * SoundTouch's WSOLA is stereo-interleaved). Pure computation; safe in a Worker.
+  */
+ export function timeStretchChannels(
+   L: Float32Array, R: Float32Array, sampleRate: number, tempo: number,
+ ): StretchedChannels {
+-  const inFrames = L.length;
+-
+-  const st = new Stretch({ createBuffers: true });
+-  // Sample rate + auto sequence/seek/overlap windows (mirrors SoundTouch's own init); then tempo.
+-  st.setParameters(sampleRate, 0, 0, 0);
+-  st.tempo = tempo;
+-
+-  const inBuf = st.inputBuffer;
+-  const outBuf = st.outputBuffer;
+-  if (inBuf === null || outBuf === null) {
+-    throw new Error('SoundTouch Stretch did not allocate its input/output buffers');
+-  }
+-
+-  const CHUNK = 8192;
+-  const interleaved = new Float32Array(CHUNK * 2);
+-  const scratch = new Float32Array(CHUNK * 2 * 8);
+-  const outChunks: Float32Array[] = [];
+-  let outFrames = 0;
++  if (!Number.isFinite(tempo) || tempo <= 0) throw new RangeError('Tempo must be positive and finite.');
++  const reader = stretchReader(L, R, sampleRate, tempo);
++  const frames = Math.max(1, Math.round(L.length / tempo));
++  const left = new Float32Array(frames), right = new Float32Array(frames);
++  reader(left, right);
++  return { L: left, R: right };
++}
+ 
+-  const drain = (): void => {
+-    let avail = outBuf.frameCount;
+-    while (avail > 0) {
+-      const take = Math.min(avail, scratch.length / 2);
+-      outBuf.extract(scratch, 0, take);
+-      outBuf.receive(take);
+-      outChunks.push(scratch.slice(0, take * 2));
+-      outFrames += take;
+-      avail = outBuf.frameCount;
++/** Keep the overlap window across output buffers, including when starting from a seek. */
++export function stretchReader(L: Float32Array, R: Float32Array, sampleRate: number, tempo: number, start = 0) {
++  const stretch = new Stretch({ createBuffers: true });
++  stretch.setParameters(sampleRate, 0, 0, 0);
++  stretch.tempo = tempo;
++  const input = stretch.inputBuffer!, output = stretch.outputBuffer!;
++  const scratch = new Float32Array(8192 * 2);
++  let pos = start;
++  return (left: Float32Array, right: Float32Array) => {
++    let written = 0;
++    while (written < left.length) {
++      if (!output.frameCount) {
++        // Zero padding flushes the last overlap window.
++        for (let i = 0; i < scratch.length / 2; i++, pos++) {
++          scratch[i * 2] = L[pos] ?? 0;
++          scratch[i * 2 + 1] = R[pos] ?? 0;
++        }
++        input.putSamples(scratch, 0, scratch.length / 2);
++        stretch.process();
++        continue;
++      }
++      const n = Math.min(left.length - written, output.frameCount, scratch.length / 2);
++      output.extract(scratch, 0, n);
++      output.receive(n);
++      for (let i = 0; i < n; i++, written++) {
++        left[written] = scratch[i * 2]!;
++        right[written] = scratch[i * 2 + 1]!;
++      }
+     }
+   };
+-
+-  let pos = 0;
+-  while (pos < inFrames) {
+-    const n = Math.min(CHUNK, inFrames - pos);
+-    for (let i = 0; i < n; i++) {
+-      interleaved[i * 2] = L[pos + i]!;
+-      interleaved[i * 2 + 1] = R[pos + i]!;
+-    }
+-    inBuf.putSamples(interleaved, 0, n);
+-    pos += n;
+-    st.process();         // drains all full WSOLA windows currently buffered
+-    drain();
+-  }
+-  drain();                // final partial output (tail < one window is dropped — fixed ~90ms)
+-
+-  const frames = Math.max(1, outFrames);
+-  const oL = new Float32Array(frames);
+-  const oR = new Float32Array(frames);
+-  let w = 0;
+-  for (const c of outChunks) {
+-    const n = c.length / 2;
+-    for (let i = 0; i < n; i++) {
+-      oL[w] = c[i * 2]!;
+-      oR[w] = c[i * 2 + 1]!;
+-      w++;
+-    }
+-  }
+-  return { L: oL, R: oR };
+ }
+ 
+ /**
+  * Time-stretch `input` by `tempo`, preserving pitch. Returns a new stereo AudioBuffer at the
+- * input's sample rate, allocated via `ctx` (any BaseAudioContext — e.g. the export's
++ * input's sample rate, allocated via `ctx` (any BaseAudioContext â€” e.g. the export's
+  * OfflineAudioContext). `tempo === 1` returns the input unchanged. SYNCHRONOUS (a main-thread
+- * freeze for long inputs) — prefer stretchClient.ts's worker path where available.
++ * freeze for long inputs) â€” prefer stretchClient.ts's worker path where available.
+  */
+ export function timeStretch(input: AudioBuffer, tempo: number, ctx: BaseAudioContext): AudioBuffer {
+   if (tempo === 1) return input;
+diff --git a/src/renderer/CursorRenderer.ts b/src/renderer/CursorRenderer.ts
+index 3b732a8..503f40f 100644
+--- a/src/renderer/CursorRenderer.ts
++++ b/src/renderer/CursorRenderer.ts
+@@ -133,7 +133,8 @@ export function drawCursor(
+   if (trail || !skin) {
+     for (let i = idx; i >= trailStart; i--) {
+       const age = idx - i;
+-      const alpha = 1 - age / TRAIL_LENGTH;
++      const alpha = (1 - age / TRAIL_LENGTH) * Math.max(0, 1 - (timeMs-times[i]!)/180);
++      if(alpha<=0)continue;
+       const [tx, ty] = toCanvas(frames[i]!.x, frames[i]!.y);
+ 
+       ctx.save();
+diff --git a/src/renderer/HitObjectRenderer.ts b/src/renderer/HitObjectRenderer.ts
+index 4edb4a8..6ed3e9f 100644
+--- a/src/renderer/HitObjectRenderer.ts
++++ b/src/renderer/HitObjectRenderer.ts
+@@ -1,12 +1,16 @@
++import { hoverCircle, hoverSlider, isEditorSelected } from './EditorHover';
+ import type { BeatmapData, HitResult, Slider, Spinner, SkinAssets } from '../types/index';
+ import type { ModDifficulty } from '../utils/modDifficulty';
+ import { sampleSlider } from './SliderGeometry';
+ import { slideDurationMs } from '../utils/sliderDuration';
+-import { type SpinnerAngleData, getSpinnerStateAt, spinnerProgress } from '../utils/hitJudge';
++import { type SpinnerAngleData, getSpinnerStateAt, spinnerProgress, sliderTickTimes } from '../utils/hitJudge';
++import { sliderTickTimesLazer } from './SliderGeometryLazer';
+ import { CANVAS_W, CANVAS_H, SCALE, OFFSET_X, OFFSET_Y } from './playfield';
+ 
+ const SPINNER_CENTER_X = 256;
+ const SPINNER_CENTER_Y = 192;
++const sliderTicks = new WeakMap<Slider, {stable:number[];lazer:number[]}>();
++const sliderAnimations = new WeakMap<Map<string,ImageBitmap>, ReturnType<typeof skinImgScaled>[]>();
+ 
+ 
+ // Fixed to original 800×600 reference so hit objects size is canvas-independent.
+@@ -155,7 +159,7 @@ function canonicalDiameter(img: { bmp: ImageBitmap; scale: number }, radius: num
+ // is required because multiply bleeds into transparent areas.
+ const _tintCache = new WeakMap<ImageBitmap, Map<string, OffscreenCanvas>>();
+ 
+-function tintBitmap(bitmap: ImageBitmap, color: string): OffscreenCanvas {
++export function tintBitmap(bitmap: ImageBitmap, color: string): OffscreenCanvas {
+   let colorMap = _tintCache.get(bitmap);
+   if (colorMap === undefined) {
+     colorMap = new Map();
+@@ -549,6 +553,7 @@ export function drawHitObjects(
+       const path = getSliderPathForMod(obj, modDiff.flipX, modDiff.flipY);
+       const trackColor = skin.config.sliderTrackOverride ?? color;
+       drawSliderBody(ctx, obj, path, radius, skin.config.sliderBorder, trackColor, modDiff.flipX, modDiff.flipY, qualityTotal);
++      if (ctx.globalAlpha > 0.08 || isEditorSelected(ctx, index)) hoverSlider(ctx, path, obj.curvePoints.map(p => ({ x: fx(p.x), y: fy(p.y) })), radius, toCanvas, index);
+       ctx.restore();
+       continue;
+     }
+@@ -582,11 +587,23 @@ export function drawHitObjects(
+         }
+       }
+ 
++      if (ctx.globalAlpha > 0.08 || isEditorSelected(ctx, index)) hoverCircle(ctx, cx, cy, radius, index);
+     } else if (obj.type === 'slider') {
+       const path = getSliderPathForMod(obj, modDiff.flipX, modDiff.flipY);
+       const [hx, hy] = toCanvas(fx(obj.x), fy(obj.y));
+       const activeStart = obj.time;
+       const activeEnd   = obj.time + slideDur * obj.slides;
++      let ticks=sliderTicks.get(obj);
++      if(!ticks){ticks={stable:sliderTickTimes(beatmap,obj,slideDur),lazer:sliderTickTimesLazer(beatmap,obj,slideDur)};sliderTicks.set(obj,ticks);}
++      const spanIndex=Math.max(0,Math.min(obj.slides-1,Math.floor((timeMs-activeStart)/slideDur)));
++      for(const tick of modDiff.isLazer?ticks.lazer:ticks.stable){
++        if(tick<Math.max(timeMs,activeStart+spanIndex*slideDur)||tick>=activeStart+(spanIndex+1)*slideDur)continue;
++        let fraction=(tick-activeStart)/slideDur-spanIndex;if(spanIndex%2)fraction=1-fraction;
++        const p=pointAtFraction(path,fraction),[tx,ty]=toCanvas(p.x,p.y);
++        const sprite=skinImgScaled(skin.images,'sliderscorepoint');
++        if(sprite){if(sprite.bmp.width>1){const d=canonicalDiameter(sprite,radius);ctx.drawImage(sprite.bmp,tx-d/2,ty-d/2,d,d);}}
++        else {ctx.beginPath();ctx.arc(tx,ty,Math.max(2,radius*.12),0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();}
++      }
+ 
+       // Repeat arrows live on the object layer (under this slider's head, over later objects)
+       // but share the body's alpha, including the HD body fade.
+@@ -652,7 +669,7 @@ export function drawHitObjects(
+ 
+         const ballPos = pointAtFraction(path, t);
+         const [bx, by] = toCanvas(ballPos.x, ballPos.y);
+-        drawSliderBall(ctx, bx, by, radius, color, skin.images, skin.config.allowSliderBallTint);
++        drawSliderBall(ctx, bx, by, radius, color, skin.images, skin.config.allowSliderBallTint, timeMs-activeStart, skin.config.animationFramerate??60);
+       }
+ 
+     } else if (obj.type === 'spinner') {
+@@ -663,6 +680,7 @@ export function drawHitObjects(
+       const duration = obj.endTime - obj.time;
+       const progress = spinnerProgress(modDiff.od, duration, absAngle, modDiff.isLazer);
+       drawSpinner(ctx, skin.spinnerImages, timeMs, obj, cumAngle, progress, progress >= 1, skin, angleData?.bonusTimes ?? []);
++      const [sx,sy]=toCanvas(SPINNER_CENTER_X,SPINNER_CENTER_Y);hoverCircle(ctx,sx,sy,100,index);
+     }
+ 
+     ctx.restore();
+@@ -1054,7 +1072,7 @@ function drawSliderBall(
+   radius: number,
+   color: string,
+   images: Map<string, ImageBitmap>,
+-  allowTint: boolean
++  allowTint: boolean, age=0, fps=60
+ ): void {
+   // Follow circle: skin's sliderfollowcircle at canonical legacy scale — osu!/danser draw it
+   // 1:1 with every other gameplay sprite, and the native art (~256px vs the 128px hitcircle)
+@@ -1074,7 +1092,12 @@ function drawSliderBall(
+     ctx.stroke();
+   }
+ 
+-  const ball = skinImgScaled(images, 'sliderb') ?? skinImgScaled(images, 'sliderb0');
++  let frames=sliderAnimations.get(images);
++  if(!frames){frames=[];for(let i=0;i<4096;i++){const frame=skinImgScaled(images,'sliderb'+i);if(!frame)break;frames.push(frame);}sliderAnimations.set(images,frames);}
++  const ball = frames.length?frames[Math.floor(Math.max(0,age)*fps/1000)%frames.length]:skinImgScaled(images,'sliderb');
++  const layered=frames.length>0&&!skinImgScaled(images,'sliderb');
++  const backing=layered?skinImgScaled(images,'sliderb-nd'):undefined;
++  if(backing&&backing.bmp.width>1){const d=canonicalDiameter(backing,radius);ctx.drawImage(tintBitmap(backing.bmp,'#000'),cx-d/2,cy-d/2,d,d);}
+   if (ball) {
+     const d = canonicalDiameter(ball, radius);
+     const sprite = allowTint ? tintBitmap(ball.bmp, color) : ball.bmp;
+@@ -1088,6 +1111,8 @@ function drawSliderBall(
+     ctx.lineWidth = 3;
+     ctx.stroke();
+   }
++  const highlight=layered?skinImgScaled(images,'sliderb-spec'):undefined;
++  if(highlight&&highlight.bmp.width>1){const d=canonicalDiameter(highlight,radius);ctx.save();ctx.globalCompositeOperation='lighter';ctx.drawImage(highlight.bmp,cx-d/2,cy-d/2,d,d);ctx.restore();}
+ }
+ 
+ const _uninheritedCache = new WeakMap<BeatmapData['timingPoints'], BeatmapData['timingPoints']>();
+@@ -1268,10 +1293,14 @@ function drawSpinner(
+ 
+   // Matches danser back-manager (384/480 × 0.78 = 0.624 per native px in 640×480).
+   const SPINNER_SCALE = 0.624 * (CANVAS_H / 480);
++  const topImage=images.get('spinner-top@2x.png')??images.get('spinner-top.png');
++  const modern=!!topImage&&topImage.width>1;
+ 
+   // 1×1 placeholders count as suppression (returned undefined).
+   type Resolved = { bmp: ImageBitmap; scale: number };
+   function resolve(stem: string): Resolved | undefined {
++    if(modern&&['spinner-circle','spinner-background','spinner-metre'].includes(stem))return undefined;
++    if(!modern&&['spinner-bottom','spinner-top','spinner-middle','spinner-middle2','spinner-glow'].includes(stem))return undefined;
+     const hd = images.get(`${stem}@2x.png`);
+     if (hd && hd.width > 1) return { bmp: hd, scale: SPINNER_SCALE / 2 };
+     const sd = images.get(`${stem}.png`);
+diff --git a/src/renderer/Renderer.ts b/src/renderer/Renderer.ts
+index d3a1e29..cd4b251 100644
+--- a/src/renderer/Renderer.ts
++++ b/src/renderer/Renderer.ts
+@@ -1,3 +1,6 @@
++import { setEditorPointer, setEditorSelection, beginEditorFrame, editorObjectsInRect, type EditorRect } from './EditorHover';
++import { drawKiai } from './KiaiRenderer';
++import { drawSpatialGrid, type EditorWaveform } from './EditorGuides';
+ import type { BeatmapData, ReplayData, HitResult, HitSample } from '../types/index';
+ import type { SkinAssets } from '../types/index';
+ import type { ManiaSession } from '../rulesets/mania/index';
+@@ -21,12 +24,17 @@ import { StoryboardRenderer, type StoryboardRenderInputs } from '../storyboard/S
+ import { hasTriggerCommands, playableStoryboardSamples } from '../storyboard/StoryboardCompiler';
+ import { hitSampleEventsFromSchedule, type TriggerEvents } from '../storyboard/triggers';
+ import { computeHitsoundSchedule } from '../player/hitsoundSchedule';
++import type { StdSession } from '../rulesets/std/index';
+ 
+ /**
+  * Live-mutable draw settings owned by a {@link Renderer} (exposed as `renderer.options`).
+  * Mutating fields takes effect on the next drawn frame; no rebuild is needed.
+  */
+ export interface RenderOptions {
++  editorSnapDivisor?: number;
++  editorWaveform?: EditorWaveform;
++  previewTapHoldMs?: number;
++  showKiai?: boolean;
+   showJudgement:    boolean;
+   showKeyOverlay:   boolean;
+   showFollowpoints: boolean;
+@@ -41,6 +49,8 @@ export interface RenderOptions {
+    * only the beatmap video needs: its decoder runs its own clock and must be told the speed.
+    */
+   userRate:         number;
++  /** Visual travel/approach multiplier; leaves inputs, hit windows and audio unchanged. */
++  scrollSpeed:      number;
+   /**
+    * Arbitrary host-supplied HUD overlay, drawn after the built-in HUD each frame
+    * (ctx is in logical 1280×720 coords; timeMs is beatmap time). Not structured-clonable —
+@@ -50,6 +60,11 @@ export interface RenderOptions {
+   hudOverlay?: (ctx: CanvasRenderingContext2D, timeMs: number) => void;
+   /** Background darken amount, 0 (none) .. 1 (black). */
+   backgroundDim:  number;
++  showBackground?: boolean;
++  editorPointer?: { x: number; y: number };
++  editorSelection?: ReadonlySet<number>;
++  /** Preview-only cursor track. Judgements, key state and audio keep using the logical replay. */
++  previewCursorReplay?: ReplayData;
+   // Renderer-only offset (ms); does not affect the audio clock or hitsound schedule.
+   audioOffsetMs: number;
+   // Backing-store multiplier; 'auto' resolves to clamp(dpr × zoom, 1, MAX_QUALITY) at construction.
+@@ -106,6 +121,7 @@ const MAX_QUALITY = 3;
+  */
+ export class Renderer {
+   private readonly ctx: CanvasRenderingContext2D;
++  selectEditorObjects(rect:EditorRect):Set<number> {return editorObjectsInRect(this.ctx,rect);}
+   // Type-erased; (ruleset, session) pair is built together in the constructor.
+   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   private readonly _ruleset: Ruleset<any>;
+@@ -117,6 +133,10 @@ export class Renderer {
+   private readonly _urTimeline: URTimeline;
+   private _rafId: number | null = null;
+   private _running = false;
++  private readonly _inputFrames: { time: number; mask: number; presses: number }[] = [];
++  private readonly _comboChanges: ComboFrame[];
++  private readonly _sustainIntervals: { time: number; end: number; column: number }[];
++  private readonly _maxSustainMs: number;
+ 
+   readonly options: RenderOptions = {
+     showJudgement:    true,
+@@ -127,6 +147,7 @@ export class Renderer {
+     showStoryboard:   true,
+     showVideo:        true,
+     userRate:         1,
++    scrollSpeed:      1,
+     backgroundDim:    0.80,
+     audioOffsetMs:    0,
+     qualityScale:     'auto',
+@@ -243,6 +264,32 @@ export class Renderer {
+     this._comboFrames = ruleset.comboFrames(this._session);
+     this._scoreFrames = ruleset.scoreFrames(this._session);
+     this._urTimeline  = ruleset.urTimeline(this._session);
++    this._comboChanges = this._comboFrames.filter((f, i, frames) => i === 0 || f.combo !== frames[i - 1]!.combo);
++    this._sustainIntervals = replay.mode === 0
++      ? (this._session as StdSession).trackingIntervals.map(i => ({ time: i.start, end: i.end, column: -1 }))
++      : replay.mode === 3
++        ? (this._session as ManiaSession).objects.flatMap(o => o.kind === 'hold' &&
++            ((this._session as ManiaSession).holdStates.get(o.sourceIndex)?.headJudgement ?? 0) > 0
++          ? [{ time: o.startTime, end: o.endTime, column: o.column }] : [])
++        : [];
++    this._sustainIntervals.sort((a, b) => a.time - b.time);
++    this._maxSustainMs = this._sustainIntervals.reduce((max, i) => Math.max(max, i.end - i.time), 0);
++    let inputTime = 0, previousMask = 0, presses = 0;
++    for (let i = 0; i < replay.frames.length; i++) {
++      const frame = replay.frames[i]!;
++      inputTime += frame.timeDelta;
++      let mask = frame.keys & 15;
++      if (replay.mode === 0) mask = ((mask & 5) ? 1 : 0) | ((mask & 10) ? 2 : 0);
++      else if (replay.mode === 3) mask = (frame.x | 0) & ((1 << (this._session as ManiaSession).totalColumns) - 1);
++      else if (replay.mode === 2) {
++        const nextX = replay.frames[i + 1]?.x ?? frame.x;
++        mask = (nextX < frame.x ? 1 : nextX > frame.x ? 2 : 0) | (frame.keys === 1 ? 4 : 0);
++      }
++      let edges = mask & ~previousMask;
++      while (edges !== 0) { presses++; edges &= edges - 1; }
++      this._inputFrames.push({ time: inputTime, mask, presses });
++      previousMask = mask;
++    }
+     // Seed upscroll from the skin's `UpsideDown` (user-flippable like the mod toggles).
+     if (replay.mode === 3) {
+       this.options.maniaUpscroll = (this._session as ManiaSession).defaultUpscroll;
+@@ -290,6 +337,50 @@ export class Renderer {
+   /** Displayed combo timeline (lazer/stable-correct per ruleset). AudioSync uses it to gate
+    * the combo-break sound on osu!'s "combo was > 20 before the break" rule. */
+   get comboFrames(): readonly ComboFrame[] { return this._comboFrames; }
++  get scoreFrames(): readonly ScoreFrame[] { return this._scoreFrames; }
++  get accFrames(): readonly AccFrame[] { return this._accFrames; }
++  get mode(): 0 | 1 | 2 | 3 { return this.replay.mode as 0 | 1 | 2 | 3; }
++
++  /** HUD snapshot at beatmap time. Inputs describe the supplied replay (Auto for previews). */
++  stateAt(mapMs: number): {
++    mode: 0 | 1 | 2 | 3; combo: number; comboTime: number; score: number; accuracy: number;
++    keyMask: number; displayKeyMask: number; kps: number; sustained: boolean; activeHolds: number[];
++  } {
++    const before = <T extends { time: number }>(frames: readonly T[], time: number): number => {
++      let lo = 0, hi = frames.length;
++      while (lo < hi) { const mid = (lo + hi) >>> 1; if (frames[mid]!.time <= time) lo = mid + 1; else hi = mid; }
++      return lo - 1;
++    };
++    const comboIndex = before(this._comboChanges, mapMs);
++    const combo = this._comboChanges[comboIndex]?.combo ?? 0;
++    const inputIndex = before(this._inputFrames, mapMs);
++    const keyMask = this._inputFrames[inputIndex]?.mask ?? 0;
++    const windowMs = 1000 * this.timeMapper.speed * this.options.userRate;
++    let displayKeyMask = keyMask;
++    const holdMs = (this.options.previewTapHoldMs ?? 0) * windowMs / 1000;
++    if (holdMs > 0 && (this.mode === 1 || this.mode === 3)) {
++      const first = before(this._inputFrames, mapMs - holdMs) + 1;
++      for (let i = first; i <= inputIndex; i++) {
++        displayKeyMask |= this._inputFrames[i]!.mask & ~(this._inputFrames[i - 1]?.mask ?? 0);
++      }
++    }
++    const previous = before(this._inputFrames, mapMs - windowMs);
++    const kps = (this._inputFrames[inputIndex]?.presses ?? 0) - (this._inputFrames[previous]?.presses ?? 0);
++    const activeHolds: number[] = [];
++    let sustained = false;
++    for (let i = before(this._sustainIntervals, mapMs); i >= 0; i--) {
++      const interval = this._sustainIntervals[i]!;
++      if (interval.time < mapMs - this._maxSustainMs) break;
++      if (mapMs >= interval.end) continue;
++      if (interval.column < 0) sustained = true;
++      else if ((keyMask & (1 << interval.column)) !== 0) { sustained = true; activeHolds.push(interval.column); }
++    }
++    return {
++      mode: this.mode, combo, comboTime: this._comboChanges[comboIndex]?.time ?? -Infinity,
++      score: this.scoreAt(mapMs), accuracy: this._accFrames[before(this._accFrames, mapMs)]?.acc ?? 1,
++      keyMask, displayKeyMask, kps, sustained, activeHolds,
++    };
++  }
+ 
+   /** Mania-only: sourceIndex → HitSample lookup, so AudioSync can resolve per-press samples
+    * for both Notes and HoldNote heads (holds aren't in beatmap.hitObjects). Null for std/taiko. */
+@@ -490,6 +581,7 @@ export class Renderer {
+     const { ctx } = this;
+     const { options } = this;
+     const dim = Math.max(0, Math.min(1, options.backgroundDim));
++    const background = options.showBackground === false ? null : this._background;
+     const sprites = options.showStoryboard && this._storyboard !== null && this._storyboard.hasSprites;
+     const video = options.showVideo && this._storyboard !== null && this._storyboard.hasVideo;
+     const sb = sprites || video ? this._storyboard : null;
+@@ -503,11 +595,11 @@ export class Renderer {
+       // background and the storyboard by the same factor. Compositing is linear, so drawing
+       // everything undimmed and darkening once before the gameplay is pixel-equivalent — and
+       // the undimmed backdrop stays cached across dim-slider changes.
+-      if ((sprites && sb.replacesBackground) || this._background === null) {
++      if ((sprites && sb.replacesBackground) || background === null) {
+         ctx.fillStyle = '#000';
+         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+       } else {
+-        this._blitBackdrop(this._ensureBackdrop(this._background, 0));
++        this._blitBackdrop(this._ensureBackdrop(background, 0));
+       }
+       // The video sits below every sprite layer, cover-fitted over the background.
+       if (video && dim < 1) sb.drawVideo(ctx, timeMs);
+@@ -516,8 +608,8 @@ export class Renderer {
+         ctx.fillStyle = `rgba(0, 0, 0, ${dim})`;
+         ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+       }
+-    } else if (this._background !== null) {
+-      this._blitBackdrop(this._ensureBackdrop(this._background, dim));
++    } else if (background !== null) {
++      this._blitBackdrop(this._ensureBackdrop(background, dim));
+     } else {
+       ctx.fillStyle = '#1a1a2e';
+       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+@@ -525,7 +617,14 @@ export class Renderer {
+       ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+     }
+ 
++    if(options.showKiai)drawKiai(ctx,this.beatmap,timeMs,LOGICAL_W,LOGICAL_H);
++    if(this.replay.mode===0&&options.editorSnapDivisor)drawSpatialGrid(ctx);
++    beginEditorFrame(ctx);
++    setEditorPointer(ctx, options.editorPointer);
++    setEditorSelection(ctx, options.editorSelection);
+     this._ruleset.draw(ctx, this._session, timeMs, options);
++    setEditorPointer(ctx, undefined);
++    setEditorSelection(ctx, undefined);
+ 
+     // The Overlay layer draws above the playfield, below the HUD; it lives inside lazer's
+     // dimmable container, so the dim is folded into its sprites' tint instead. The cursor and
+diff --git a/src/rulesets/catch/Playfield.ts b/src/rulesets/catch/Playfield.ts
+index 2a3b3a9..d70b5cc 100644
+--- a/src/rulesets/catch/Playfield.ts
++++ b/src/rulesets/catch/Playfield.ts
+@@ -1,3 +1,4 @@
++import { hoverCircle, isEditorSelected } from '../../renderer/EditorHover';
+ import type { SkinAssets } from '../../types/index';
+ import type { CatchSession, CatchObject, CatchObjectType } from './types';
+ import type { CatcherFrame } from './input';
+@@ -1087,7 +1088,10 @@ function drawCatcherAndFeedback(ctx: CanvasRenderingContext2D, session: CatchSes
+  */
+ export function drawCatchPlayfield(ctx: CanvasRenderingContext2D, session: CatchSession, timeMs: number, options: RenderOptions): void {
+   const { modDiff } = session;
+-  const fallMs = fallTimeMs(modDiff.ar);
++  const visualSpeed = Number.isFinite(options.scrollSpeed) ? Math.max(.25, Math.min(4, options.scrollSpeed)) : 1;
++  const fallMs = fallTimeMs(modDiff.ar) / visualSpeed;
++  drawSnapGuides(ctx,session.beatmap,timeMs,timeMs+fallMs,options.editorSnapDivisor??0,
++    time=>screenYFromFrac((time-timeMs)/fallMs),false,OFFSET_X,OFFSET_X+SCREEN_PLAYFIELD_W,options.editorWaveform);
+ 
+   // Visible window: an object is on-screen iff its frac ∈ [0,1], i.e. startTime ∈ [now, now+fallMs]
+   // (Constant scroll). Objects past the line (frac<0) are culled — caught/missed objects vanish.
+@@ -1104,7 +1108,11 @@ export function drawCatchPlayfield(ctx: CanvasRenderingContext2D, session: Catch
+     // Hidden: fade objects out as they near the catcher. The draw helpers honour the
+     // ambient globalAlpha, so set it once here; fully-faded objects are skipped entirely.
+     const hd = options.modHidden ? hdFadeAlpha(frac) : 1;
+-    if (hd <= 0) continue;
++    if (hd <= 0) {
++      if (isEditorSelected(ctx, obj.sourceIndex)) hoverCircle(ctx, screenX(obj.effectiveX), screenYFromFrac(frac),
++        OBJECT_RADIUS * obj.scale * S * (obj.type === 'fruit' ? 1 : .52), obj.sourceIndex);
++      continue;
++    }
+     ctx.globalAlpha = hd;
+     const cy = screenYFromFrac(frac);
+     const cx = screenX(obj.effectiveX);
+@@ -1121,6 +1129,7 @@ export function drawCatchPlayfield(ctx: CanvasRenderingContext2D, session: Catch
+       }
+     }
+     ctx.globalAlpha = 1;
++    hoverCircle(ctx, cx, cy, OBJECT_RADIUS * obj.scale * S * (obj.type === 'fruit' ? 1 : .52), obj.sourceIndex);
+   }
+ 
+   // Catcher sprite + feedback, driven by the interpolated replay X.
+@@ -1138,6 +1147,9 @@ export function drawCatchPlayfield(ctx: CanvasRenderingContext2D, session: Catch
+   // mode 2). Lazer's CatchComboDisplay tracks the catcher's X (comboDisplay.X = Catcher.X) and sits a
+   // fixed height above the catch line (see COMBO_CENTRE_ABOVE_LINE_OSU) — so follow the catcher X and
+   // hold that Y.
+-  const comboX = sampleCatcherX(session.catcherPath, timeMs);
+-  drawManiaCombo(ctx, session.comboFrames, timeMs, screenX(comboX), CATCH_LINE_Y - COMBO_CENTRE_ABOVE_LINE_OSU * S, session.skin);
++  if (options.showJudgement) {
++    const comboX = sampleCatcherX(session.catcherPath, timeMs);
++    drawManiaCombo(ctx, session.comboFrames, timeMs, screenX(comboX), CATCH_LINE_Y - COMBO_CENTRE_ABOVE_LINE_OSU * S, session.skin);
++  }
+ }
++import { drawSnapGuides } from '../../renderer/EditorGuides';
+diff --git a/src/rulesets/catch/scoreProcessor.ts b/src/rulesets/catch/scoreProcessor.ts
+index b349cad..3e13b94 100644
+--- a/src/rulesets/catch/scoreProcessor.ts
++++ b/src/rulesets/catch/scoreProcessor.ts
+@@ -186,7 +186,7 @@ function computeCatchScoreV2Timeline(
+   replay: ReplayData,
+   modDiff: ModDifficulty,
+ ): ScoreFrame[] {
+-  const modMult = catchV2ModMultiplier(replay.scoreInfo?.mods ?? []);
++  const modMult = replay.scoreInfo ? catchV2ModMultiplier(replay.scoreInfo.mods) : catchV1ModMultiplier(modDiff.mods);
+ 
+   let nFruit = 0, nTiny = 0;
+   for (const o of objects) {
+@@ -259,7 +259,7 @@ export function computeCatchScoreTimeline(
+   replay: ReplayData,
+   modDiff: ModDifficulty,
+ ): ScoreFrame[] {
+-  return modDiff.isLazer
++  return modDiff.isLazer || (modDiff.mods & (1 << 29)) !== 0
+     ? computeCatchScoreV2Timeline(objects, results, replay, modDiff)
+     : computeCatchScoreV1Timeline(beatmap, results, modDiff);
+ }
+diff --git a/src/rulesets/mania/Playfield.ts b/src/rulesets/mania/Playfield.ts
+index d1e95d4..7930d79 100644
+--- a/src/rulesets/mania/Playfield.ts
++++ b/src/rulesets/mania/Playfield.ts
+@@ -1,3 +1,5 @@
++import { hoverRect, shareEditorFrame, endSharedEditorFrame } from '../../renderer/EditorHover';
++import { drawSnapGuides } from '../../renderer/EditorGuides';
+ import type { SkinAssets, ManiaSkinSection, HitResult } from '../../types/index';
+ import type { ManiaSession, ManiaStage, ManiaHitObject, ManiaBarLine } from './types';
+ import type { ManiaScroll } from './scroll';
+@@ -66,7 +68,6 @@ const DEFAULT_LIGHT_FRAME_PER_SECOND = 60;
+ 
+ // NoteBodyStyle enum (LegacyNoteBodyStyle). All three "repeat" variants collapse
+ // into a single tile-from-head path in lazer (LegacyBodyPiece.cs ~line 200).
+-const BODY_STYLE_STRETCH = 0;
+ 
+ // A hold-note body sprite at least this many times taller than wide is treated as
+ // a "full-length" body (a tall strip with a designed cap/tip at the top, like this
+@@ -141,27 +142,6 @@ export function maniaSkinUpsideDown(skin: SkinAssets | undefined, totalColumns:
+   return findManiaSection(skin, totalColumns)?.upsideDown === true;
+ }
+ 
+-/**
+- * True iff the body should tile (RepeatTop/Bottom/Both).
+- *
+- * Lazer's `LegacyManiaSkinConfiguration.NoteBodyStyle` is nullable with no
+- * default and no version gate; when unspecified it falls into `LegacyBodyPiece`'s
+- * `default:` branch (`WrapMode.Repeat` + `Scale.Y = 32800/DrawHeight`). In
+- * practice the lazer tile is imperceptible — most legacy L sprites are
+- * full-body animation frames designed to be played in sequence, not tileable
+- * strips, and stretching them produces the clean in-game appearance the user
+- * sees. Spatially tiling those frames on a 2D canvas reproduces every soft
+- * top-edge fade as a visible horizontal seam (the "stacked notes" artefact on
+- * Default and similar skins). We therefore default to **Stretch** and tile only
+- * when the skin explicitly asks via `NoteBodyStyle: 2/3/4`. With
+- * `resolveBodySprite` cycling the L animation frames over time at lazer's
+- * `frameLength: 30`, the body still subtly pulses — matching what lazer renders.
+- */
+-function bodyStyleIsRepeat(section: ManiaSkinSection | undefined): boolean {
+-  const explicit = section?.noteBodyStyle;
+-  return explicit !== undefined && explicit !== BODY_STYLE_STRETCH;
+-}
+-
+ /**
+  * Stage-light frame rate. Lazer's `LegacyColumnBackground` reads
+  * `LegacyManiaSkinConfigurationLookups.LightFramePerSecond`; the decoder clamps
+@@ -655,11 +635,24 @@ function drawStageBottom(
+   }
+ }
+ 
++function keepsUpright(section: ManiaSkinSection | undefined, column: number, piece: string, upscroll: boolean): boolean {
++  if (!upscroll) return false;
++  const flips=section?.upscrollFlips;
++  const family=piece==='key'?'key':'note';
++  const suffix=piece==='head'?'H':piece==='body'?'L':piece==='tail'?'T':'';
++  return (flips?.[family+column+suffix] ?? flips?.[family+column] ?? flips?.[family+'*'+suffix] ?? flips?.[family+'*'] ?? true) === false;
++}
++function drawSprite(ctx:CanvasRenderingContext2D, image:ImageBitmap, x:number,y:number,w:number,h:number, upright=false):void {
++  if(!upright){ctx.drawImage(image,x,y,w,h);return;}
++  ctx.save();ctx.translate(x,y+h);ctx.scale(1,-1);ctx.drawImage(image,0,0,w,h);ctx.restore();
++}
++
+ function drawKeyReceptors(
+   ctx: CanvasRenderingContext2D,
+   layout: ManiaLayout,
+   skin: SkinAssets | undefined,
+   heldByCol: readonly boolean[],
++  section?: ManiaSkinSection, upscroll=false,
+ ): void {
+   // LegacyKeyArea (`osu.Game.Rulesets.Mania/Skinning/Legacy/LegacyKeyArea.cs`):
+   // the sprite has `RelativeSizeAxes = Axes.X, Width = 1` (stretched to the
+@@ -687,7 +680,7 @@ function drawKeyReceptors(
+     }
+     if (natural != null) {
+       const nativeH = natural.bitmap.height * natural.pixelScale * LAZER_SPRITE_SCALE;
+-      ctx.drawImage(natural.bitmap, col.x, LOGICAL_H - nativeH, col.width, nativeH);
++      drawSprite(ctx,natural.bitmap,col.x,LOGICAL_H-nativeH,col.width,nativeH,keepsUpright(section,i,'key',upscroll));
+     } else if (natural === undefined) {
+       // No key sprite anywhere → primitive receptor (dev/edge skins only).
+       ctx.fillStyle = isHeld ? 'rgba(160, 160, 200, 0.95)' : 'rgba(80, 80, 100, 0.85)';
+@@ -760,13 +753,14 @@ function drawTapNote(
+   yBottom: number,
+   skin: SkinAssets | undefined,
+   widthForNoteHeightScale: number | undefined,
++  upright=false,
+ ): void {
+   const spr = resolveStem(skin, col.noteStem, `mania-note${col.textureSuffix.toLowerCase()}`)
+     ?? skinImg(skin, 'mania-note1');
+   const h = noteSpriteHeight(col.width, spr, widthForNoteHeightScale);
+   // Down scroll: the note's BottomCentre is anchored at the scroll Y position.
+   if (spr !== undefined) {
+-    ctx.drawImage(spr, col.x, yBottom - h, col.width, h);
++    drawSprite(ctx,spr,col.x,yBottom-h,col.width,h,upright);
+   } else {
+     ctx.fillStyle = 'rgba(220, 230, 255, 0.95)';
+     ctx.fillRect(col.x, yBottom - h, col.width, h);
+@@ -810,8 +804,9 @@ function drawHoldNote(
+   yTail: number,
+   skin: SkinAssets | undefined,
+   widthForNoteHeightScale: number | undefined,
+-  bodyRepeats: boolean,
++  bodyStyle: number | undefined,
+   timeMs: number,
++  flips: {head:boolean;body:boolean;tail:boolean},
+ ): void {
+   // yHead/yTail = bottom-Y of head/tail at their respective scroll positions.
+   // In Down scroll, future times sit higher, so yTail < yHead.
+@@ -844,7 +839,7 @@ function drawHoldNote(
+   const bodyBottomY = yHead - headH / 2;
+   const bodyH       = bodyBottomY - bodyTopY;
+   if (bodyH > 0 && bodySpr !== undefined) {
+-    if (bodySpr.height >= bodySpr.width * TALL_BODY_ASPECT) {
++    if (bodyStyle===undefined && bodySpr.height >= bodySpr.width * TALL_BODY_ASPECT) {
+       // Tall full-length body sprite (e.g. this skin's 128×40000 "Pointy" LNB,
+       // whose arrowhead cap occupies the top ~100 px). lazer's `LegacyBodyPiece`
+       // draws the body Anchor.TopCentre at ~native scale, so the texture's TOP (the
+@@ -859,15 +854,11 @@ function drawHoldNote(
+       ctx.beginPath();
+       ctx.rect(col.x, bodyTopY, col.width, bodyH);
+       ctx.clip();
+-      ctx.drawImage(bodySpr, col.x, bodyTopY, col.width, Math.max(nativeFitH, bodyH));
++      drawSprite(ctx,bodySpr,col.x,bodyTopY,col.width,Math.max(nativeFitH,bodyH),flips.body);
+       ctx.restore();
+-    } else if (bodyRepeats) {
+-      // LegacyBodyPiece (RepeatTop/RepeatBottom/RepeatTopAndBottom all collapse
+-      // to one path in lazer): tile the body sprite at its column-fitted size
+-      // starting from the head end (bottom in Down scroll). We replicate by
+-      // computing the per-tile height = bodySpr.height × (col.width / bodySpr.width)
+-      // and stacking tiles from `bodyBottomY` upward, clipping the last tile.
+-      const tileH = col.width * (bodySpr.height / bodySpr.width);
++    } else if (bodyStyle!==undefined && bodyStyle!==0) {
++      // Public styles: cascade from the top (1) or bottom (2).
++      const tileH = Math.max(.5,col.width * (bodySpr.height / bodySpr.width));
+       if (tileH > 0) {
+         // Clip to the body band so the bottom-most partial tile gets cut at the
+         // head-centre line (since we lay tiles starting from there going up).
+@@ -875,14 +866,18 @@ function drawHoldNote(
+         ctx.beginPath();
+         ctx.rect(col.x, bodyTopY, col.width, bodyH);
+         ctx.clip();
+-        for (let y = bodyBottomY; y > bodyTopY; y -= tileH) {
+-          ctx.drawImage(bodySpr, col.x, y - tileH, col.width, tileH);
++        if(bodyStyle===2) {
++          const first=bodyTopY+Math.max(0,Math.floor(-bodyTopY/tileH))*tileH;
++          for(let y=first;y<Math.min(bodyBottomY,LOGICAL_H);y+=tileH)drawSprite(ctx,bodySpr,col.x,y,col.width,tileH,flips.body);
++        } else {
++          const first=bodyBottomY-Math.max(0,Math.floor((bodyBottomY-LOGICAL_H)/tileH))*tileH;
++          for(let y=first;y>Math.max(bodyTopY,0);y-=tileH)drawSprite(ctx,bodySpr,col.x,y-tileH,col.width,tileH,flips.body);
+         }
+         ctx.restore();
+       }
+     } else {
+       // Stretch (default for skin v<2.5): single sprite stretched to body length.
+-      ctx.drawImage(bodySpr, col.x, bodyTopY, col.width, bodyH);
++      drawSprite(ctx,bodySpr,col.x,bodyTopY,col.width,bodyH,flips.body);
+     }
+   }
+ 
+@@ -895,7 +890,7 @@ function drawHoldNote(
+   if (tailSpr !== undefined) {
+     ctx.save();
+     ctx.translate(col.x + col.width / 2, yTail - tailH / 2);
+-    ctx.scale(1, -1);
++    ctx.scale(1, flips.tail ? 1 : -1);
+     ctx.drawImage(tailSpr, -col.width / 2, -tailH / 2, col.width, tailH);
+     ctx.restore();
+   } else {
+@@ -905,7 +900,7 @@ function drawHoldNote(
+ 
+   // Head: drawn last so it sits on top of the body.
+   if (headSpr !== undefined) {
+-    ctx.drawImage(headSpr, col.x, yHead - headH, col.width, headH);
++    drawSprite(ctx,headSpr,col.x,yHead-headH,col.width,headH,flips.head);
+   } else {
+     ctx.fillStyle = 'rgba(220, 230, 255, 0.95)';
+     ctx.fillRect(col.x, yHead - headH, col.width, headH);
+@@ -919,13 +914,14 @@ function drawObjects(
+   timeMs: number,
+   timeRange: number,
+   section: ManiaSkinSection | undefined,
++  upscroll=false,
++  visibleTop=0, visibleBottom=session.layout.hitTargetY,
+ ): void {
+   const { objects, layout, scroll, maxHoldDurationMs, holdStates } = session;
+   const { minTime, maxTime } = visibleTimeWindow(scroll, rNow, timeRange, layout);
+   const { firstIdx, lastIdx } = findVisibleObjectRange(objects, minTime, maxTime, maxHoldDurationMs);
+   if (lastIdx < firstIdx) return;
+ 
+-  const bodyRepeats = bodyStyleIsRepeat(section);
+   const heightScale = section?.widthForNoteHeightScale;
+ 
+   for (let i = firstIdx; i <= lastIdx; i++) {
+@@ -943,7 +939,11 @@ function drawObjects(
+       if (r !== undefined && r.judgement > 0 && timeMs >= r.time) continue;
+       const y = positionYAt(scroll, rNow, o.time, timeRange, layout);
+       if (y < -200 || y > layout.hitTargetY + 200) continue;
+-      drawTapNote(ctx, col, y, session.skin, heightScale);
++      drawTapNote(ctx,col,y,session.skin,heightScale,keepsUpright(section,o.column,'note',upscroll));
++      const note = resolveStem(session.skin, col.noteStem, 'mania-note1');
++      const height = noteSpriteHeight(col.width, note, heightScale);
++      const top=Math.max(visibleTop,y-height),bottom=Math.min(visibleBottom,y);
++      if(bottom>top)hoverRect(ctx,col.x,top,col.width,bottom-top,o.sourceIndex);
+     } else {
+       // Per-object reject: a hold is visible iff its endTime hasn't passed `minTime`.
+       if (o.endTime < minTime) continue;
+@@ -986,7 +986,13 @@ function drawObjects(
+       // release lands after endTime) so the body stays collapsed at the receptor.
+       const yTailDraw = isCurrentlyHeld ? Math.min(yTail, layout.hitTargetY) : yTail;
+ 
+-      drawHoldNote(ctx, col, yHead, yTailDraw, session.skin, heightScale, bodyRepeats, timeMs);
++      drawHoldNote(ctx,col,yHead,yTailDraw,session.skin,heightScale,section?.bodyStyles?.[o.column]??section?.noteBodyStyle,timeMs,{head:keepsUpright(section,o.column,'head',upscroll),body:keepsUpright(section,o.column,'body',upscroll),tail:keepsUpright(section,o.column,'tail',upscroll)});
++      const head = resolveStem(session.skin, col.headStem, 'mania-note1');
++      const height = noteSpriteHeight(col.width, head, heightScale);
++      const tail=col.tailStem!==col.headStem?resolveStem(session.skin,col.tailStem):undefined;
++      const tailHeight=noteSpriteHeight(col.width,tail??head,heightScale);
++      const top=Math.max(visibleTop,Math.min(yHead-height,yTailDraw-tailHeight)),bottom=Math.min(visibleBottom,Math.max(yHead,yTailDraw));
++      if(bottom>top)hoverRect(ctx,col.x,top,col.width,bottom-top,o.sourceIndex);
+     }
+   }
+ }
+@@ -1406,10 +1412,11 @@ function drawJudgementPopups(
+ }
+ 
+ /** Build the per-column "held now" array for receptor sprite swap. */
+-function computeHeldByColumn(session: ManiaSession, timeMs: number): boolean[] {
++function computeHeldByColumn(session: ManiaSession, timeMs: number, minHoldMs: number): boolean[] {
+   const held = new Array<boolean>(session.totalColumns);
+   for (let c = 0; c < session.totalColumns; c++) {
+-    held[c] = isHeldAt(session.pressIntervals[c] ?? [], timeMs);
++    const interval = currentOrLastInterval(session.pressIntervals[c] ?? [], timeMs);
++    held[c] = !!interval && timeMs < Math.max(interval.end, interval.start + minHoldMs);
+   }
+   return held;
+ }
+@@ -1554,7 +1561,7 @@ export function drawManiaPlayfield(
+ ): void {
+   const showJudgement = options.showJudgement;
+   const speed = Math.max(1, Math.min(40, options.maniaScrollSpeed));
+-  const timeRange = MAX_TIME_RANGE / speed;
++  const timeRange = MAX_TIME_RANGE / (speed * options.scrollSpeed);
+   // Upscroll: vertically flip the whole playfield (notes rise from the bottom, hit
+   // line at the top). Every legacy skin piece flips on `Up` in osu!, so we mirror
+   // the entire scrolling-field draw about the canvas midline with
+@@ -1577,6 +1584,7 @@ export function drawManiaPlayfield(
+ 
+   // Stage background (per-column Colour{i+1} or flat dark wash).
+   drawColumnBackground(ctx, layout, section);
++  drawStageBottom(ctx, layout, session.skin);
+ 
+   // Column-separator vertical lines (top → hit-target). Drawn AFTER per-column
+   // backgrounds and BEFORE notes/keys so the lines sit on the background but
+@@ -1589,10 +1597,12 @@ export function drawManiaPlayfield(
+   // key area into `Column.UnderlayElements`, which puts it under the hit-object
+   // content. Default (false) keeps receptors above notes.
+   const keysUnderNotes = section?.keysUnderNotes ?? false;
+-  const heldByCol = computeHeldByColumn(session, timeMs);
++  const clockRate = session.modDiff.speed * options.userRate;
++  const minHoldMs = (options.previewTapHoldMs ?? 0) * clockRate;
++  const heldByCol = computeHeldByColumn(session, timeMs, minHoldMs);
+ 
+   if (keysUnderNotes) {
+-    drawKeyReceptors(ctx, layout, session.skin, heldByCol);
++    drawKeyReceptors(ctx,layout,session.skin,heldByCol,section,upscroll);
+   }
+ 
+   const stageWidth = layout.stageRightX - layout.stageLeftX;
+@@ -1604,6 +1614,9 @@ export function drawManiaPlayfield(
+   ctx.rect(layout.stageLeftX, 0, stageWidth, layout.hitTargetY);
+   ctx.clip();
+   drawBarLines(ctx, session.barLines, scroll, rNow, timeRange, layout, section);
++  const window=visibleTimeWindow(scroll,rNow,timeRange,layout);
++  drawSnapGuides(ctx,session.beatmap,window.minTime,window.maxTime,options.editorSnapDivisor??0,
++    time=>positionYAt(scroll,rNow,time,timeRange,layout),false,layout.stageLeftX,layout.stageRightX,options.editorWaveform);
+   ctx.restore();
+ 
+   // Notes: when a cover mod (HD/FadeIn/CO) is active, render them to an offscreen
+@@ -1612,12 +1625,16 @@ export function drawManiaPlayfield(
+   const cover = resolveManiaCover(session, timeMs, options);
+   if (cover) {
+     const { canvas: layer, ctx: lctx } = getCoverLayer();
++    shareEditorFrame(lctx,ctx);
+     lctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+     lctx.save();
+     lctx.beginPath();
+     lctx.rect(layout.stageLeftX, 0, stageWidth, layout.hitTargetY);
+     lctx.clip();
+-    drawObjects(lctx, session, rNow, timeMs, timeRange, section);
++    const coverage=Math.max(0,Math.min(1,cover.coverage));
++    try {drawObjects(lctx, session, rNow, timeMs, timeRange, section, upscroll,
++      cover.along?coverage*layout.scrollLength:0,cover.along?layout.hitTargetY:(1-coverage)*layout.scrollLength);}
++    finally {endSharedEditorFrame(lctx);}
+     lctx.globalCompositeOperation = 'destination-out';
+     lctx.fillStyle = buildCoverGradient(lctx, layout.scrollLength, cover);
+     lctx.fillRect(layout.stageLeftX, 0, stageWidth, layout.scrollLength);
+@@ -1628,7 +1645,7 @@ export function drawManiaPlayfield(
+     ctx.beginPath();
+     ctx.rect(layout.stageLeftX, 0, stageWidth, layout.hitTargetY);
+     ctx.clip();
+-    drawObjects(ctx, session, rNow, timeMs, timeRange, section);
++    drawObjects(ctx, session, rNow, timeMs, timeRange, section, upscroll);
+     ctx.restore();
+   }
+ 
+@@ -1638,16 +1655,40 @@ export function drawManiaPlayfield(
+   drawStageLights(ctx, session, timeMs, section);
+ 
+   if (!keysUnderNotes) {
+-    drawKeyReceptors(ctx, layout, session.skin, heldByCol);
++    drawKeyReceptors(ctx,layout,session.skin,heldByCol,section,upscroll);
+   }
+ 
+-  drawStageBottom(ctx, layout, session.skin);
+ 
+   // Hold lights (LN held) + hit explosions (per-judgement). Additive overlays
+   // drawn above the receptors so the glow visibly sits on top of the keys.
+   drawHoldLights(ctx, session, timeMs, section);
+   drawHitExplosions(ctx, session, timeMs, section);
+ 
++  if (minHoldMs > 0) {
++    const hitY = layout.hitTargetY;
++    for (let i = 0; i < layout.columns.length; i++) {
++      const interval = currentOrLastInterval(session.pressIntervals[i] ?? [], timeMs);
++      if (!interval) continue;
++      // Leave a visible pulse for taps even when press and release land between frames.
++      const fadeStart = Math.max(interval.end, interval.start + minHoldMs);
++      const strength = Math.min(1, 1 - (timeMs - fadeStart) / (125 * clockRate));
++      if (strength <= 0) continue;
++      const col = layout.columns[i]!;
++      const reach = Math.min(48, col.width * .8);
++      const bottom = Math.min(LOGICAL_H, hitY + reach * .6);
++      if (bottom <= hitY) continue;
++      const glow = ctx.createLinearGradient(0, hitY - reach, 0, bottom);
++      glow.addColorStop(0, 'rgba(166,220,255,0)');
++      glow.addColorStop((reach + (bottom - hitY) * .22) / (reach + bottom - hitY), 'rgba(210,240,255,.68)');
++      glow.addColorStop(1, 'rgba(166,220,255,0)');
++      ctx.save();
++      ctx.globalAlpha = strength;
++      ctx.fillStyle = glow;
++      ctx.fillRect(col.x, hitY - reach, col.width, bottom - hitY + reach);
++      ctx.restore();
++    }
++  }
++
+   // End of the flipped scrolling field. Popups + combo below draw upright in screen
+   // space (with their Y mirrored when upscroll), and the symmetric flashlight band is
+   // flip-invariant — all three render after the restore.
+diff --git a/src/rulesets/mania/index.ts b/src/rulesets/mania/index.ts
+index e5ea9de..0c4ceed 100644
+--- a/src/rulesets/mania/index.ts
++++ b/src/rulesets/mania/index.ts
+@@ -112,9 +112,9 @@ export const maniaRuleset: Ruleset<ManiaSession> = {
+       if (r.subResult === undefined) noteResultByIndex.set(r.objectIndex, r);
+     }
+ 
+-    const accFrames   = computeManiaAccTimeline(hitResults, modDiff);
+-    const comboFrames = computeManiaComboTimeline(hitResults, objects, modDiff);
+-    const scoreFrames = computeManiaScoreTimeline(hitResults, objects, modDiff);
++    const accFrames   = computeManiaAccTimeline(hitResults, modDiff, objects);
++    const comboFrames = computeManiaComboTimeline(hitResults, objects, modDiff, pressIntervals);
++    const scoreFrames = computeManiaScoreTimeline(hitResults, objects, modDiff, comboFrames);
+     const urTimeline  = computeManiaURTimeline(objects, hitResults, modDiff);
+ 
+     return { ...preliminarySession, hitResults, holdStates, noteResultByIndex, accFrames, comboFrames, scoreFrames, urTimeline };
+diff --git a/src/rulesets/mania/scoreProcessor.ts b/src/rulesets/mania/scoreProcessor.ts
+index 0c963e3..abaf35f 100644
+--- a/src/rulesets/mania/scoreProcessor.ts
++++ b/src/rulesets/mania/scoreProcessor.ts
+@@ -12,8 +12,8 @@ import type { ManiaHitObject, ManiaHoldNote } from './types';
+ //   BaseScore  = (1_000_000 · ModMult · 0.5 / TotalNotes) · (HitValue / 320)
+ //   BonusScore = (1_000_000 · ModMult · 0.5 / TotalNotes) · (HitBonusValue · √Bonus / 320)
+ //   Bonus[t]   = clamp(Bonus[t-1] + HitBonus − HitPunishment / ModDivider, 0, 100); Bonus[0] = 100
+-// HoldNotes count as ONE event in stable, judged by combined head+tail error capped at GREAT.
+-// Bodies and tails aren't separate scoring events in V1.
++// HoldNotes count as ONE score/accuracy event in stable; displayed combo also ticks while held.
++// Body combo ticks do not contribute to the score denominator or judgement counts.
+ //
+ // Lazer V2 (ManiaScoreProcessor.cs):
+ //   Total = 150000 · comboProgress + 850000 · Acc^(2 + 2·Acc) · accProgress + bonus
+@@ -185,7 +185,15 @@ function combinedV1Events(
+ export function computeManiaAccTimeline(
+   results: readonly HitResult[],
+   modDiff: ModDifficulty,
++  objects?: readonly ManiaHitObject[],
+ ): AccFrame[] {
++  if (!modDiff.isLazer && objects !== undefined) {
++    let sum = 0;
++    return combinedV1Events(results, objects, modDiff).map((ev, i) => {
++      sum += ev.judgement === 305 ? 300 : ev.judgement;
++      return { time: ev.time, acc: sum / (300 * (i + 1)) };
++    });
++  }
+   const sorted = [...results].sort((a, b) => a.time - b.time);
+   const denomPerHit = modDiff.isLazer ? 305 : 300;
+ 
+@@ -206,15 +214,16 @@ export function computeManiaAccTimeline(
+ /**
+  * Mania combo timeline.
+  * V2 (lazer): head/tail each +1; body IgnoreHit = no change on success, ComboBreak resets.
+- * V1 (stable): one combo event per object — HoldNote = single +1 (hit) or reset (miss/break).
+- * The two diverge by 2× per LN, so we don't share the generic computeComboTimeline.
++ * V1: the combined LN judgement affects score/accuracy once; combo ticks during the hold.
++ * The official stable/lazer comparison documents a 100 ms stable hold-combo interval.
+  */
+ export function computeManiaComboTimeline(
+   results: readonly HitResult[],
+   objects: readonly ManiaHitObject[],
+   modDiff: ModDifficulty,
++  pressIntervals?: readonly (readonly { start: number; end: number }[])[],
+ ): ComboFrame[] {
+-  if (modDiff.isLazer) {
++  if (modDiff.isLazer || (modDiff.mods & (1 << 29)) !== 0) {
+     const sorted = [...results].sort((a, b) => a.time - b.time);
+     const frames: ComboFrame[] = [];
+     let combo = 0;
+@@ -226,11 +235,43 @@ export function computeManiaComboTimeline(
+     }
+     return frames;
+   }
+-  const events = combinedV1Events(results, objects, modDiff);
++  const events: { time: number; hit: boolean }[] = [];
++  const resultByObject = new Map<number, HitResult[]>();
++  for (const r of results) {
++    const list = resultByObject.get(r.objectIndex) ?? [];
++    list.push(r);
++    resultByObject.set(r.objectIndex, list);
++    if (r.subResult === undefined) events.push({ time: r.time, hit: r.judgement > 0 });
++    else if (r.judgement === 0 && r.comboBreak) events.push({ time: r.time, hit: false });
++  }
++  for (const object of objects) {
++    if (object.kind !== 'hold') continue;
++    const sub = resultByObject.get(object.sourceIndex) ?? [];
++    const head = sub.find(r => r.subResult === 'head');
++    const tail = sub.find(r => r.subResult === 'tail');
++    if (head === undefined || head.judgement === 0) continue;
++    const intervals = pressIntervals?.[object.column] ?? [{ start: head.time, end: tail?.time ?? object.endTime }];
++    let low = 0, high = intervals.length;
++    while (low < high) {
++      const middle = (low + high) >>> 1;
++      if (intervals[middle]!.end < object.startTime) low = middle + 1;
++      else high = middle;
++    }
++    for (let index = low; index < intervals.length; index++) {
++      const interval = intervals[index]!;
++      if (interval.start > object.endTime) break;
++      const start = Math.max(object.startTime, head.time, interval.start);
++      const end = Math.min(object.endTime, interval.end);
++      if (end < start) continue;
++      // shortcut: deterministic 100 ms map-clock ticks; stable frame-boundary quantisation is unverified.
++      for (let time = start; time <= end && time < interval.end; time += 100) events.push({ time, hit: true });
++    }
++  }
++  events.sort((a, b) => a.time - b.time || Number(a.hit) - Number(b.hit));
+   const frames: ComboFrame[] = [];
+   let combo = 0;
+   for (const ev of events) {
+-    if (ev.judgement === 0) combo = 0;
++    if (!ev.hit) combo = 0;
+     else combo += 1;
+     frames.push({ time: ev.time, combo });
+   }
+@@ -241,6 +282,7 @@ function computeManiaScoreV1Timeline(
+   results: readonly HitResult[],
+   objects: readonly ManiaHitObject[],
+   modDiff: ModDifficulty,
++  displayedCombo?: readonly ComboFrame[],
+ ): ScoreFrame[] {
+   const modMult = maniaV1ModMultiplier(modDiff.mods);
+   const modDiv  = maniaV1ModDivider(modDiff.mods);
+@@ -254,19 +296,18 @@ function computeManiaScoreV1Timeline(
+ 
+   const frames: ScoreFrame[] = [];
+   let score = 0;
+-  let combo = 0, maxCombo = 0;
++  const comboFrames = displayedCombo ?? computeManiaComboTimeline(results, objects, modDiff);
++  let comboIndex = 0, combo = 0, maxCombo = 0;
+   let bonus = 100;
+   let cPerfect = 0, cGreat = 0, cGood = 0, cOk = 0, cMeh = 0, cMiss = 0;
+ 
+   for (const ev of events) {
+     const j = ev.judgement;
+ 
+-    if (j === 0) {
+-      combo = 0;
+-    } else {
+-      combo += 1;
++    while (comboIndex < comboFrames.length && comboFrames[comboIndex]!.time <= ev.time) {
++      combo = comboFrames[comboIndex++]!.combo;
++      maxCombo = Math.max(maxCombo, combo);
+     }
+-    if (combo > maxCombo) maxCombo = combo;
+ 
+     // Update bonus *before* using it (stable: Bonus starts at 100, decremented/incremented
+     // each result before its sqrt is read for BonusScore — empirically matches stable score
+@@ -403,8 +444,9 @@ export function computeManiaScoreTimeline(
+   results: readonly HitResult[],
+   objects: readonly ManiaHitObject[],
+   modDiff: ModDifficulty,
++  displayedCombo?: readonly ComboFrame[],
+ ): ScoreFrame[] {
+-  return modDiff.isLazer
++  return modDiff.isLazer || (modDiff.mods & (1 << 29)) !== 0
+     ? computeManiaScoreV2Timeline(results, objects, modDiff)
+-    : computeManiaScoreV1Timeline(results, objects, modDiff);
++    : computeManiaScoreV1Timeline(results, objects, modDiff, displayedCombo);
+ }
+diff --git a/src/rulesets/std/autoGenerator.ts b/src/rulesets/std/autoGenerator.ts
+index bc0dc26..a3161ad 100644
+--- a/src/rulesets/std/autoGenerator.ts
++++ b/src/rulesets/std/autoGenerator.ts
+@@ -8,6 +8,7 @@ import { slideDurationMs } from '../../utils/sliderDuration';
+ // track that presses on each stacked object centre at its start time, so the
+ // press-centric std hit judge re-derives all-300s → SS. Coordinate space is
+ // osu!pixels on the stacked layout (stacking already applied to `beatmap`).
++// Optional preview Auto v2 adds bounded aim offsets and continuous circle-to-circle flow.
+ //
+ // One deviation from lazer for smoothness: the cursor glides continuously across the
+ // whole gap between objects and releases the held key *mid-glide* at the key-up time,
+@@ -16,6 +17,27 @@ import { slideDurationMs } from '../../utils/sliderDuration';
+ 
+ type Point = { x: number; y: number };
+ 
++function seededRandom(seed: number): () => number {
++  let state=(seed>>>0)||0x9e3779b9;
++  return ()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return (state>>>0)/4294967296;};
++}
++
++/** Small logical press offsets; visuals use the same times but never decide judgements. */
++export function stdTimingOffsets(beatmap:BeatmapData,modDiff:ModDifficulty,seed:number): number[] {
++  const random=seededRandom(seed^0x51ed270b);
++  const cap=Math.max(0,Math.min(8,Math.floor(modDiff.hitWindow300*.2)-1));
++  return beatmap.hitObjects.map((object,i)=>{
++    if(object.type!=='circle')return 0;
++    const previous=beatmap.hitObjects[i-1],next=beatmap.hitObjects[i+1];
++    const previousEnd=!previous?-Infinity:previous.type==='spinner'?previous.endTime:
++      previous.type==='slider'?previous.time+slideDurationMs(beatmap,previous)*previous.slides:previous.time;
++    const gap=Math.min(object.time-previousEnd,(next?.time??Infinity)-object.time);
++    const limit=Math.max(0,Math.min(cap,Math.floor(gap/4)));
++    if(!limit||random()>.7)return 0;
++    return Math.round((random()*2-1)*limit);
++  });
++}
++
+ const FRAME_STEP = 1000 / 60;          // 60 fps movement/slider/spinner sampling (~16.667 ms)
+ const REACTION_TIME = 100;             // cursor starts moving REACTION_TIME before a note becomes pressable
+ const KEY_UP_DELAY = 50;               // button stays held this long past an object's end
+@@ -30,9 +52,8 @@ const SPINNER_CENTER_Y = 192;
+ const LEFT = 0b0101;   // 1 | 4
+ const RIGHT = 0b1010;  // 2 | 8
+ 
+-// Component-wise eased lerp fraction. Out = decelerate into the target (default,
+-// between objects); In = accelerate (entering a spinner from outside the spin circle).
+-function easeOut(t: number): number { return t * (2 - t); }
++// Smooth departure/arrival between targets; spinner entry accelerates radially.
++function easeOut(t: number): number { return t * t * (3 - 2 * t); }
+ function easeIn(t: number): number { return t * t; }
+ 
+ function lastFrame(frames: AutoFrame[]): AutoFrame { return frames[frames.length - 1]!; }
+@@ -62,10 +83,12 @@ function sliderBallPos(
+ // place until REACTION_TIME before the note (Auto doesn't drift early).
+ function moveToObject(
+   frames: AutoFrame[], targetX: number, targetY: number,
+-  startTime: number, preemptMs: number, useIn: boolean, releaseTime: number,
++  startTime: number, preemptMs: number, useIn: boolean, releaseTime: number, human = false,
++  flow?: {from: Point; to: Point},
++  bendDirection = 1,
+ ): void {
+   const lf = lastFrame(frames);
+-  const { x: startX, y: startY } = lf;
++  let { x: startX, y: startY } = lf;
+   let holdKeys = lf.keys;
+ 
+   const waitTime = startTime - Math.max(0, preemptMs - REACTION_TIME);
+@@ -76,6 +99,18 @@ function moveToObject(
+       frames.push({ time: releaseTime, x: startX, y: startY, keys: 0 });
+       holdKeys = 0;
+     }
++    const restStart=Math.max(lf.time,releaseTime);
++    if(human && !holdKeys && waitTime-restStart>1500){
++      const begin=restStart+220+100*bendDirection;
++      const end=Math.min(waitTime-200,begin+600+150*bendDirection);
++      // One quiet reposition, then rest. Never restart an idle orbit.
++      for(let t=begin;t<end;t+=FRAME_STEP){
++        const u=(t-begin)/(end-begin),e=easeOut(u+bendDirection*.4*u*(1-u));
++        frames.push({time:Math.trunc(t),x:startX+(256-startX)*e,y:startY+(192-startY)*e,keys:0});
++      }
++      startX=256;startY=192;
++      frames.push({time:Math.trunc(end),x:startX,y:startY,keys:0});
++    }
+     frames.push({ time: waitTime, x: startX, y: startY, keys: holdKeys });
+     fromTime = waitTime;
+   }
+@@ -85,33 +120,59 @@ function moveToObject(
+   const ease = useIn ? easeIn : easeOut;
+   for (let t = fromTime + FRAME_STEP; t < startTime; t += FRAME_STEP) {
+     if (holdKeys !== 0 && t >= releaseTime) holdKeys = 0;   // key-up mid-glide (±1 frame)
+-    const e = ease((t - fromTime) / dur);
++    const sampledTime=human?Math.trunc(t):t;
++    const u = (sampledTime - fromTime) / dur;
++    // One seeded bias per approach changes acceleration, without frame-by-frame jitter.
++    const e = ease(human ? u + bendDirection*.4*u*(1-u) : u);
++    const arc = Math.sin(Math.PI*e);
++    const bend = human ? (bendDirection<0?arc*arc:arc)*Math.min(32,Math.hypot(targetX-startX,targetY-startY)*.12)*bendDirection : 0;
++    const angle = Math.atan2(targetY-startY,targetX-startX)+Math.PI/2;
++    let x=startX+(targetX-startX)*e+Math.cos(angle)*bend;
++    let y=startY+(targetY-startY)*e+Math.sin(angle)*bend;
++    if(flow&&fromTime===lf.time){
++      // Shared endpoint velocities keep dense circles from braking at every hit.
++      const u=(sampledTime-fromTime)/dur,u2=u*u,u3=u2*u;
++      const a=2*u3-3*u2+1,b=u3-2*u2+u,c=-2*u3+3*u2,d=u3-u2;
++      x=a*startX+b*flow.from.x*dur+c*targetX+d*flow.to.x*dur;
++      y=a*startY+b*flow.from.y*dur+c*targetY+d*flow.to.y*dur;
++    }
+     frames.push({
+       time: Math.trunc(t),
+-      x: startX + (targetX - startX) * e,
+-      y: startY + (targetY - startY) * e,
++      x, y,
+       keys: holdKeys,
+     });
+   }
+ }
+ 
+-// Hold the button along the slider path, ending on the exact tail (still held — the
+-// next move releases it). Returns the key-up time.
++// Logical Auto follows the ball. Visual Auto only moves when the ball leaves its
++// comfortable reach; the judge allows 2.4 radii once tracking has started.
+ function followSlider(
+   frames: AutoFrame[], beatmap: BeatmapData, slider: Slider, bits: number, radius: number,
+-  fx: (x: number) => number, fy: (y: number) => number,
++  fx: (x: number) => number, fy: (y: number) => number, human = false, variation = 0,
+ ): number {
+   const path     = sampleSlider(slider);
+   const slideDur = slideDurationMs(beatmap, slider);
+   const endTime  = slider.time + slideDur * slider.slides;
+   const shift    = slider.stackHeight * radius / 10;
++  const reach = radius * (slider.slides > 1 && slider.length <= radius * 2 && slideDur <= 250 ? 2 : .25+.3*variation);
++  let cursor = { x: lastFrame(frames).x, y: lastFrame(frames).y };
++
++  function follow(time: number, frameTime: number): void {
++    const p = sliderBallPos(path, time, slider.time, slideDur, slider.slides);
++    const ball = { x: fx(p.x) - shift, y: fy(p.y) - shift };
++    if (human) {
++      const dx=ball.x-cursor.x,dy=ball.y-cursor.y,distance=Math.hypot(dx,dy);
++      // Keep a sampling margin inside the actual follow radius, without idle wobble.
++      if(distance>reach){cursor.x+=dx*(distance-reach)/distance;cursor.y+=dy*(distance-reach)/distance;}
++    } else cursor=ball;
++    frames.push({time:frameTime,...cursor,keys:bits});
++  }
+ 
+   for (let t = slider.time + FRAME_STEP; t < endTime; t += FRAME_STEP) {
+-    const p = sliderBallPos(path, t, slider.time, slideDur, slider.slides);
+-    frames.push({ time: Math.trunc(t), x: fx(p.x) - shift, y: fy(p.y) - shift, keys: bits });
++    const sampledTime=human?Math.trunc(t):t;
++    follow(sampledTime, Math.trunc(t));
+   }
+-  const pEnd = sliderBallPos(path, endTime, slider.time, slideDur, slider.slides);
+-  frames.push({ time: endTime, x: fx(pEnd.x) - shift, y: fy(pEnd.y) - shift, keys: bits });
++  follow(endTime, endTime);
+   return endTime + KEY_UP_DELAY;
+ }
+ 
+@@ -143,7 +204,8 @@ function spinSpinner(frames: AutoFrame[], spinner: Spinner, bits: number, startA
+  * `modDiff` supplies the mod-adjusted radius/preempt and the HR flip; times are
+  * beatmap-clock milliseconds.
+  */
+-export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficulty): AutoFrame[] {
++export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficulty, human = false,
++  options:{seed?:number;timingOffsets?:readonly number[]}={}): AutoFrame[] {
+   const objs = beatmap.hitObjects;
+   if (objs.length === 0) return [];
+ 
+@@ -155,9 +217,39 @@ export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficul
+   const fx = modDiff.flipX ? (x: number) => 512 - x : (x: number) => x;
+   const fy = modDiff.flipY ? (y: number) => 384 - y : (y: number) => y;
+   const frames: AutoFrame[] = [];
++  const seed=options.seed??0x9e3779b9,random=seededRandom(seed);
++  const times=objs.map((obj,i)=>obj.time+(obj.type==='circle'?(options.timingOffsets?.[i]??0):0));
++  const humanPoints=human?objs.map((obj,i): Point|null=>{
++    if(obj.type==='spinner')return null;
++    const shift=obj.stackHeight*radius/10;
++    const previous=objs[i-1];
++    const dx=previous&&previous.type!=='spinner'?fx(obj.x)-fx(previous.x):1;
++    const dy=previous&&previous.type!=='spinner'?fy(obj.y)-fy(previous.y):0;
++    const distance=Math.hypot(dx,dy),angle=Math.atan2(dy,dx);
++    const gap=previous?Math.max(60,(times[i]!-times[i-1]!)/modDiff.speed):1000;
++    const stress=Math.min(1,distance/gap/1.5);
++    const reach=radius*(.12+.16*stress)*(random()*2-1),side=radius*.12*(random()*2-1);
++    return {x:fx(obj.x)-shift+Math.cos(angle)*reach-Math.sin(angle)*side,
++      y:fy(obj.y)-shift+Math.sin(angle)*reach+Math.cos(angle)*side};
++  }):[];
++  const flowGap=Math.min(400,Math.max(0,modDiff.preemptMs-REACTION_TIME));
++  function circleVelocity(index:number): Point {
++    const previous=objs[index-1],current=objs[index],next=objs[index+1];
++    if(previous?.type!=='circle'||current?.type!=='circle'||next?.type!=='circle')return {x:0,y:0};
++    const before=times[index]!-times[index-1]!,after=times[index+1]!-times[index]!;
++    if(before<=0||after<=0||before>flowGap||after>flowGap)return {x:0,y:0};
++    const a=humanPoints[index-1]!,b=humanPoints[index]!,c=humanPoints[index+1]!;
++    const dx=c.x-a.x,dy=c.y-a.y,length=Math.hypot(dx,dy);
++    if(!length)return {x:0,y:0};
++    const incoming=Math.hypot(b.x-a.x,b.y-a.y),outgoing=Math.hypot(c.x-b.x,c.y-b.y);
++    const alignment=incoming&&outgoing?((b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y))/(incoming*outgoing):0;
++    // Brake for reversals instead of normalising an almost-cancelled tangent to full speed.
++    const speed=.9*Math.min(incoming/before,outgoing/after)*Math.sqrt(Math.max(0,(1+alignment)/2));
++    return {x:dx/length*speed,y:dy/length*speed};
++  }
+ 
+   // First frame: cursor parked below the playfield, 1500 ms before the first note.
+-  frames.push({ time: objs[0]!.time - 1500, x: 256, y: 500, keys: 0 });
++  frames.push({ time: times[0]! - 1500, x: 256, y: 500, keys: 0 });
+ 
+   let buttonIndex = 0;
+   let prevStartTime = -Infinity;
+@@ -166,7 +258,7 @@ export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficul
+ 
+   for (let i = 0; i < objs.length; i++) {
+     const obj = objs[i]!;
+-    const startTime = obj.time;
++    const startTime = times[i]!;
+ 
+     // Dense streams flip hands; objects spaced ≥266 ms reset to the left button.
+     if (i > 0 && startTime - prevStartTime < MIN_FRAME_SEP_ALTERNATING) buttonIndex++;
+@@ -190,9 +282,16 @@ export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficul
+       const shift = o.stackHeight * radius / 10;
+       targetX = fx(o.x) - shift;
+       targetY = fy(o.y) - shift;
++      if (human) {
++        targetX=humanPoints[i]!.x;
++        targetY=humanPoints[i]!.y;
++      }
+     }
+ 
+-    moveToObject(frames, targetX, targetY, startTime, modDiff.preemptMs, isSpinner, releaseTime);
++    const previous=objs[i-1],gap=previous?startTime-times[i-1]!:Infinity;
++    const flow=human&&obj.type==='circle'&&previous?.type==='circle'&&gap>0&&gap<=flowGap?
++      {from:circleVelocity(i-1),to:circleVelocity(i)}:undefined;
++    moveToObject(frames, targetX, targetY, startTime, modDiff.preemptMs, isSpinner, releaseTime, human, flow, human?random()*2-1:1);
+ 
+     // Press the alternating hand, but flip if the previous frame still holds it —
+     // an overlapping object would otherwise produce no fresh key edge (a missed press).
+@@ -203,7 +302,7 @@ export function generateStdAutoReplay(beatmap: BeatmapData, modDiff: ModDifficul
+     if (obj.type === 'circle') {
+       releaseTime = startTime + KEY_UP_DELAY;
+     } else if (obj.type === 'slider') {
+-      releaseTime = followSlider(frames, beatmap, obj, bits, radius, fx, fy);
++      releaseTime = followSlider(frames, beatmap, obj, bits, radius, fx, fy, human, human?random():0);
+     } else {
+       releaseTime = spinSpinner(frames, obj, bits, spinnerStartAngle);
+     }
+diff --git a/src/rulesets/std/index.ts b/src/rulesets/std/index.ts
+index 0ae6f2b..a8c9b10 100644
+--- a/src/rulesets/std/index.ts
++++ b/src/rulesets/std/index.ts
+@@ -11,7 +11,7 @@ import { drawFollowpoints } from '../../renderer/FollowpointRenderer';
+ import { drawCursor } from '../../renderer/CursorRenderer';
+ import { drawJudgements } from '../../renderer/JudgementRenderer';
+ import { drawKeyOverlay } from '../../renderer/KeyOverlayRenderer';
+-import { computeAccTimeline, computeComboTimeline } from '../../renderer/HUDRenderer';
++import { computeAccTimeline } from '../../renderer/HUDRenderer';
+ import { computeHitResults, type SpinnerAngleData } from '../../utils/hitJudge';
+ import { computeScoreTimeline } from '../../utils/scoreProcessor';
+ import { computeURTimeline } from '../../renderer/URBarRenderer';
+@@ -81,8 +81,8 @@ export const stdRuleset: Ruleset<StdSession> = {
+   ): StdSession {
+     const { results, spinnerAngles, trackingIntervals } = computeHitResults(beatmap, replay, modDiff);
+     const accFrames   = computeAccTimeline(results);
+-    const comboFrames = computeComboTimeline(results);
+     const scoreFrames = computeScoreTimeline(results, beatmap, modDiff);
++    const comboFrames = scoreFrames.map(({ time, combo }) => ({ time, combo }));
+     const urTimeline  = computeURTimeline(results, beatmap, modDiff);
+     const flashlight  = modDiff.isFL
+       ? new Flashlight(beatmap, replay, modDiff, results, trackingIntervals, qualityTotal)
+@@ -107,7 +107,9 @@ export const stdRuleset: Ruleset<StdSession> = {
+     timeMs: number,
+     options: RenderOptions,
+   ): void {
+-    const md = effectiveModDiff(s, options.modHidden);
++    const base = effectiveModDiff(s, options.modHidden);
++    const visualSpeed = Number.isFinite(options.scrollSpeed) ? Math.max(.25, Math.min(4, options.scrollSpeed)) : 1;
++    const md = visualSpeed === 1 ? base : { ...base, preemptMs: base.preemptMs / visualSpeed, fadeInMs: base.fadeInMs / visualSpeed };
+     if (options.showFollowpoints) drawFollowpoints(ctx, s.beatmap, s.skin, timeMs, md);
+     drawHitObjects(ctx, s.beatmap, s.skin, timeMs, s.hitResults, s.spinnerAngles, md, s.qualityTotal);
+     drawJudgements(ctx, s.hitResults, timeMs, s.skin, 'std', md.circleRadiusPx);
+@@ -115,7 +117,7 @@ export const stdRuleset: Ruleset<StdSession> = {
+   },
+ 
+   drawAboveStoryboard(ctx: CanvasRenderingContext2D, s: StdSession, timeMs: number, options: RenderOptions): void {
+-    drawCursor(ctx, s.replay, timeMs, s.skin);
++    drawCursor(ctx, options.previewCursorReplay??s.replay, timeMs, s.skin);
+     if (options.showKeyOverlay) drawKeyOverlay(ctx, s.replay, timeMs, s.skin);
+   },
+ 
+diff --git a/src/rulesets/taiko/Playfield.ts b/src/rulesets/taiko/Playfield.ts
+index 22d7f31..f40c2b9 100644
+--- a/src/rulesets/taiko/Playfield.ts
++++ b/src/rulesets/taiko/Playfield.ts
+@@ -1,3 +1,4 @@
++import { hoverCircle, hoverRect, isEditorSelected } from '../../renderer/EditorHover';
+ import type { BeatmapData, TimingPoint, SkinAssets, HitResult } from '../../types/index';
+ import type { TaikoHit, TaikoDrumRoll, TaikoSwell, TaikoHitObject, TaikoSession, SwellProgress } from './types';
+ import type { TaikoAction, TaikoInputEvent } from './input';
+@@ -609,8 +610,12 @@ function drawHit(
+   const x = objectX(hit.time, timeMs, scrollVel);
+   if (x < LANE_LEFT_X - r - 4 || x > LANE_RIGHT_X + r + 4) return;
+   const alpha = isHD ? taikoHiddenAlpha(hit.time, timeMs, scrollVel) : 1;
+-  if (alpha <= 0) return;
++  if (alpha <= 0) {
++    if (isEditorSelected(ctx, hit.sourceIndex)) hoverCircle(ctx, x, LANE_CENTRE_Y, r, hit.sourceIndex);
++    return;
++  }
+   drawHitCircle(ctx, hit, x, LANE_CENTRE_Y, 1, alpha, timeMs, skin, beatmap, comboNow);
++  hoverCircle(ctx, x, LANE_CENTRE_Y, r, hit.sourceIndex);
+ }
+ 
+ // Flying-hit pass (outside lane clip). X continues to scroll via objectX during the arc.
+@@ -985,6 +990,7 @@ function drawSwell(
+       ctx.save();
+       ctx.globalAlpha *= wAlpha;
+       drawSpriteNatural(ctx, sprWarning, wx, wy, wScale);
++      hoverCircle(ctx,wx,wy,Math.max(sprWarning.bitmap.width,sprWarning.bitmap.height)*sprWarning.pixelScale*wScale*PLAYFIELD_SCALE/2,swell.sourceIndex);
+       ctx.restore();
+     }
+   }
+@@ -1002,6 +1008,7 @@ function drawSwell(
+       ctx.save();
+       ctx.globalAlpha *= SWELL_APPROACH_ALPHA * fadeIn;
+       drawSpriteNatural(ctx, sprApproach, clusterCx, clusterCy, approachScale);
++      if(fadeIn>0)hoverCircle(ctx,clusterCx,clusterCy,Math.max(sprApproach.bitmap.width,sprApproach.bitmap.height)*sprApproach.pixelScale*approachScale*PLAYFIELD_SCALE/2,swell.sourceIndex);
+       ctx.restore();
+     }
+ 
+@@ -1032,6 +1039,7 @@ function drawSwell(
+       ctx.rotate(rotation);
+       drawSpriteNatural(ctx, sprCircle, 0, 0, bodyScale);
+       ctx.restore();
++      if(fadeIn>0)hoverCircle(ctx,clusterCx,clusterCy,Math.max(sprCircle.bitmap.width,sprCircle.bitmap.height)*sprCircle.pixelScale*bodyScale*PLAYFIELD_SCALE/2,swell.sourceIndex);
+     }
+ 
+     const textScale = swell.requiredHits > 0
+@@ -1053,6 +1061,7 @@ function drawSwell(
+       ctx.save();
+       ctx.globalAlpha *= fadeIn;
+       drawSpriteNatural(ctx, sprOsu, clusterCx, clusterCy + yOffset, 1);
++      if(fadeIn>0)hoverCircle(ctx,clusterCx,clusterCy+yOffset,Math.max(sprOsu.bitmap.width,sprOsu.bitmap.height)*sprOsu.pixelScale*PLAYFIELD_SCALE/2,swell.sourceIndex);
+       ctx.restore();
+     }
+   }
+@@ -1073,7 +1082,11 @@ function drawObject(
+   isHD: boolean,
+ ): void {
+   if (o.kind === 'hit')           drawHit(ctx, o, timeMs, scrollVel, skin, judgmentByNote, beatmap, comboNow, isHD);
+-  else if (o.kind === 'drumroll') drawDrumRoll(ctx, o, timeMs, scrollVel, skin, hitResults);
++  else if (o.kind === 'drumroll') {
++    drawDrumRoll(ctx, o, timeMs, scrollVel, skin, hitResults);
++    const x = objectX(o.time, timeMs, scrollVel), end = objectX(o.endTime, timeMs, scrollVel);
++    hoverRect(ctx, x - NOTE_RADIUS_PX, LANE_CENTRE_Y - NOTE_RADIUS_PX, Math.max(0, end - x) + 2 * NOTE_RADIUS_PX, 2 * NOTE_RADIUS_PX, o.sourceIndex);
++  }
+   // Swells render outside the lane clip (drawTaikoPlayfield). HD doesn't fade drumroll/swell.
+ }
+ 
+@@ -1434,10 +1447,11 @@ function drawTaikoMascot(
+   ctx.drawImage(sp.bitmap, dx, dy, drawW, drawH);
+ }
+ 
+-// Freshest press time per action within [timeMs - DRUM_FLASH_MS, timeMs]; binary-searched.
++// Freshest press time per action in the visible flash window.
+ function activeActionsAt(
+   events: readonly TaikoInputEvent[],
+   timeMs: number,
++  windowMs: number,
+ ): Record<TaikoAction, number> {
+   const out: Record<TaikoAction, number> = {
+     LeftRim: -Infinity, LeftCentre: -Infinity,
+@@ -1445,7 +1459,7 @@ function activeActionsAt(
+   };
+   const n = events.length;
+   if (n === 0) return out;
+-  const minT = timeMs - DRUM_FLASH_MS;
++  const minT = timeMs - windowMs;
+   let lo = 0, hi = n;
+   while (lo < hi) {
+     const mid = (lo + hi) >>> 1;
+@@ -1464,18 +1478,19 @@ function drawInputDrum(
+   events: readonly TaikoInputEvent[],
+   timeMs: number,
+   skin: SkinAssets | undefined,
++  holdMs: number,
++  fadeMs: number,
+ ): void {
+   const cx = INPUT_DRUM_W_PX / 2;
+   const cy = LANE_CENTRE_Y;
+   const outerR = PLAYFIELD_H_PX * 0.46;
+   const innerR = outerR * 0.62;
+ 
+-  const active = activeActionsAt(events, timeMs);
++  const active = activeActionsAt(events, timeMs, holdMs + fadeMs);
+   const intensity = (lastT: number): number => {
+     if (!isFinite(lastT)) return 0;
+     const age = timeMs - lastT;
+-    if (age < 0 || age > DRUM_FLASH_MS) return 0;
+-    return 1 - age / DRUM_FLASH_MS;
++    return Math.max(0, 1 - Math.max(0, age - holdMs) / fadeMs);
+   };
+ 
+   // Skin path: drum-inner (Centre) / drum-outer (Rim) are the lit-press visuals, drawn at their
+@@ -1616,15 +1631,23 @@ function drawInputDrum(
+  * Order: background → kiai glow → hit target → explosions
+  * → [lane clip] bar lines + objects → flying-hits → drum → swells → mascot → FL.
+  */
++const visualScrollCache = new WeakMap<TaikoSession, { speed: number; objects: number[]; bars: number[] }>();
++
+ export function drawTaikoPlayfield(
+   ctx: CanvasRenderingContext2D,
+   session: TaikoSession,
+   timeMs: number,
+   options: RenderOptions,
+ ): void {
+-  const objectVel  = session.objectVel;
+-  const barLineVel = session.barLineVel;
+-  const maxScrollMs = session.maxScrollMs;
++  const visualSpeed = Number.isFinite(options.scrollSpeed) ? Math.max(.25, Math.min(4, options.scrollSpeed)) : 1;
++  let adjusted = visualScrollCache.get(session);
++  if (visualSpeed !== 1 && adjusted?.speed !== visualSpeed) {
++    adjusted = { speed: visualSpeed, objects: session.objectVel.map(v => v * visualSpeed), bars: session.barLineVel.map(v => v * visualSpeed) };
++    visualScrollCache.set(session, adjusted);
++  }
++  const objectVel  = visualSpeed === 1 ? session.objectVel : adjusted!.objects;
++  const barLineVel = visualSpeed === 1 ? session.barLineVel : adjusted!.bars;
++  const maxScrollMs = session.maxScrollMs / visualSpeed;
+   const skin: SkinAssets | undefined = session.skin;
+   const comboNow = comboAt(session.comboFrames, timeMs);
+   const isHD = options.modHidden;
+@@ -1656,6 +1679,15 @@ export function drawTaikoPlayfield(
+ 
+   // Bar lines sit behind the notes (an opaque note fully hides a bar line it overlaps).
+   drawBarLines(ctx, session.barLines, barLineVel, timeMs, maxScrollMs, lookback, skin);
++  const waveVelocity = scrollVelocityAt(session.beatmap, timeMs, false, taikoScrollMultiplier(session.modDiff)) * visualSpeed;
++  if (options.editorWaveform && waveVelocity > 0 && Number.isFinite(waveVelocity)) {
++    // Native taiko note positions can overlap across SV changes; audio needs one time axis.
++    drawLaneWaveform(ctx, options.editorWaveform, timeMs, timeMs + LANE_WIDTH_PX / waveVelocity,
++      time => objectX(time, timeMs, waveVelocity), true, PLAYFIELD_TOP_Y, PLAYFIELD_TOP_Y + PLAYFIELD_H_PX);
++  }
++  drawSnapGuides(ctx,session.beatmap,timeMs,timeMs+maxScrollMs,options.editorSnapDivisor??0,
++    time=>HIT_TARGET_X+(time-timeMs)*scrollVelocityAt(session.beatmap,time,false,taikoScrollMultiplier(session.modDiff))*visualSpeed,
++    true,PLAYFIELD_TOP_Y,PLAYFIELD_TOP_Y+PLAYFIELD_H_PX);
+ 
+   const { firstIdx, lastIdx } = findObjectVisibleRange(session.objects, timeMs, maxScrollMs, lookback);
+   // Back-to-front: later objects drawn first so earlier-in-time notes overlap on top.
+@@ -1685,7 +1717,9 @@ export function drawTaikoPlayfield(
+     );
+   }
+ 
+-  drawInputDrum(ctx, session.inputEvents, timeMs, skin);
++  const previewRate = options.previewTapHoldMs ? session.modDiff.speed * options.userRate : 1;
++  drawInputDrum(ctx, session.inputEvents, timeMs, skin,
++    (options.previewTapHoldMs ?? 0) * previewRate, DRUM_FLASH_MS * previewRate);
+ 
+   // Swells render outside the lane clip and after the drum: the spinner cluster can extend past both.
+   for (let i = lastIdx; i >= firstIdx; i--) {
+@@ -1712,3 +1746,4 @@ function taikoFlashlight(session: TaikoSession): TaikoFlashlight {
+   }
+   return fl;
+ }
++import { drawLaneWaveform, drawSnapGuides } from '../../renderer/EditorGuides';
+diff --git a/src/rulesets/taiko/index.ts b/src/rulesets/taiko/index.ts
+index 0250940..14f9a05 100644
+--- a/src/rulesets/taiko/index.ts
++++ b/src/rulesets/taiko/index.ts
+@@ -118,7 +118,7 @@ export const taikoRuleset: Ruleset<TaikoSession> = {
+     };
+     const accFrames   = computeTaikoAccTimeline(hitResults);
+     const comboFrames = computeComboTimeline(hitResults);
+-    const scoreFrames = modDiff.isLazer
++    const scoreFrames = modDiff.isLazer || (modDiff.mods & (1 << 29)) !== 0
+       ? computeTaikoScoreV2Timeline(sessionWithResults, modDiff)
+       : computeTaikoScoreV1Timeline(sessionWithResults, modDiff);
+ 
+diff --git a/src/rulesets/taiko/scoreProcessor.ts b/src/rulesets/taiko/scoreProcessor.ts
+index 27b9909..3432d95 100644
+--- a/src/rulesets/taiko/scoreProcessor.ts
++++ b/src/rulesets/taiko/scoreProcessor.ts
+@@ -283,7 +283,7 @@ export function computeTaikoScoreV2Timeline(
+   const { objects, hitResults, replay } = session;
+ 
+   const lazerMods = replay.scoreInfo?.mods ?? [];
+-  const modMult = computeTaikoModMultiplierV2(lazerMods);
++  const modMult = replay.scoreInfo ? computeTaikoModMultiplierV2(lazerMods) : computeModMultiplier(modDiff.mods);
+ 
+   const objBySrc = new Map<number, TaikoHitObject>();
+   for (const o of objects) {
+diff --git a/src/session.ts b/src/session.ts
+index 431d963..c9a45b6 100644
+--- a/src/session.ts
++++ b/src/session.ts
+@@ -2,7 +2,6 @@
+ // Player/Renderer/AudioSync. No DOM reads and no caching — hosts layer their own
+ // caching, skin resolution, and UI concerns on top of createReplaySession.
+ 
+-import { parseReplay } from './parsers/ReplayParser.js';
+ import { parseBeatmap } from './parsers/BeatmapParser.js';
+ import { mergeSkinAssets, loadLazerDefaultSounds, loadLazerDefaultModIcons } from './parsers/SkinLoader.js';
+ import { loadBeatmapSet } from './parsers/BeatmapSetLoader.js';
+@@ -48,9 +47,9 @@ export interface ReplaySessionInputs {
+   canvas: HTMLCanvasElement;
+   audioContext: AudioContext;
+   /** .osr bytes, or pre-parsed (so callers with their own parse cache skip a re-parse). */
+-  replay: ArrayBuffer | ReplayData;
++  replay: ReplayData;
+   /** .osz bytes, or a previous session's decoded assets (skin-swap/partner fast path). */
+-  beatmapSet: ArrayBuffer | BeatmapAssets;
++  beatmapSet: BeatmapAssets;
+   /** Fully merged skin, from buildSkin. */
+   skin: SkinAssets;
+   /** "Use beatmap hitsounds": beatmap samples override skin per stem. Default true (osu!'s default). */
+@@ -256,27 +255,9 @@ export function buildSkin(
+ export async function createReplaySession(inputs: ReplaySessionInputs): Promise<CoreSession> {
+   const { canvas, audioContext } = inputs;
+ 
+-  const replayData = inputs.replay instanceof ArrayBuffer
+-    ? await parseReplay(inputs.replay)
+-    : inputs.replay;
+-
+-  let assets: BeatmapAssets;
+-  const fresh = inputs.beatmapSet instanceof ArrayBuffer;
+-  if (inputs.beatmapSet instanceof ArrayBuffer) {
+-    const { osuBytes, audioBuffer: songBuffer, background, beatmapSounds, storyboard, storyboardImages, video } =
+-      await loadBeatmapSet(inputs.beatmapSet, replayData.beatmapHash, audioContext, inputs.fetchOsuOverride, {
+-        storyboard: inputs.storyboard === true,
+-        video: inputs.storyboard === true && inputs.video === true,
+-        storyboardDecodeQuality: storyboardDecodeQuality(inputs.pageZoom ?? 1),
+-      });
+-    const beatmap = parseBeatmap(new TextDecoder('utf-8').decode(osuBytes));
+-    // Stash the raw .osu on the beatmap: consumers that re-parse it themselves (e.g.
+-    // difficulty/pp calculators) read it from here, and it survives asset-reuse rebuilds.
+-    beatmap.rawOsu = osuBytes;
+-    assets = { beatmap, songBuffer, background, beatmapSounds, storyboard, storyboardImages, video };
+-  } else {
+-    assets = inputs.beatmapSet;
+-  }
++  const replayData = inputs.replay;
++
++  const assets = inputs.beatmapSet;
+   const beatmapData   = assets.beatmap;
+   const songBuffer    = assets.songBuffer;
+   const background    = assets.background;
+@@ -317,7 +298,6 @@ export async function createReplaySession(inputs: ReplaySessionInputs): Promise<
+   // Mania has no stacking concept and its hold objects don't carry a stackHeight field. Catch reads the
+   // raw .osu X (OriginalX) — std stacking doesn't apply — so skip it for catch replays too (covers both
+   // native maps and std→catch converts, where beatmapData.mode is still 0).
+-  if (fresh && beatmapData.mode !== 3 && replayData.mode !== 2) applyStacking(beatmapData, modDiff);
+ 
+   warmSliderPaths(beatmapData);
+ 
+@@ -342,16 +322,14 @@ export async function createReplaySession(inputs: ReplaySessionInputs): Promise<
+   const storyboardInputs: StoryboardRenderInputs | null = inputs.storyboard !== false && assets.storyboard !== null
+     ? { data: assets.storyboard, images: assets.storyboardImages, video: video === null ? null : { path: assets.video!.path, source: video } }
+     : null;
+-  const introOffsetMs = computeIntroOffsetMs(beatmapData, modDiff.preemptMs, storyboardInputs?.data.earliestEventTime ?? null);
+-  const outroOffsetMs = computeOutroOffsetMs(beatmapData, rawMapDurationMs);
++  // Preserve editor timestamps and the entire decoded song.
++  const introOffsetMs = 0;
++  const outroOffsetMs = 0;
+   const timeMapper    = new TimeMapper(replayData.frames, introOffsetMs, outroOffsetMs, modDiff.speed);
+ 
+   const player = new Player(timeMapper.presentationDurationMs);
+ 
+-  const [lazerDefaultSounds, lazerModIcons] = await Promise.all([
+-    loadLazerDefaultSounds(audioContext, inputs.lazerDefaultsUrl),
+-    loadLazerDefaultModIcons(inputs.lazerDefaultsUrl),
+-  ]);
++  const lazerDefaultSounds = new Map<string, AudioBuffer>(), lazerModIcons = undefined;
+ 
+   const renderer = new Renderer(
+     canvas, player, replayData, beatmapData, skinAssets, timeMapper, background, modDiff,
+diff --git a/src/types/index.ts b/src/types/index.ts
+index 5da4eb9..2563f38 100644
+--- a/src/types/index.ts
++++ b/src/types/index.ts
+@@ -233,6 +233,7 @@ export interface BreakPeriod {
+ 
+ /** Parsed skin.ini values (plus defaults where the ini is silent). */
+ export interface SkinConfig {
++  animationFramerate?: number;
+   // '#rrggbb' hex; Combo1..Combo8 in order; empty if no skin loaded.
+   comboColors: string[];
+   // [Fonts] HitCircleOverlap: skin-native pixels of overlap between adjacent combo-number
+@@ -291,6 +292,10 @@ export interface ManiaSkinSection {
+   comboPosition?: number;
+   /** 0=Stretch, 2=RepeatTop, 3=RepeatBottom, 4=RepeatTopAndBottom. */
+   noteBodyStyle?: 0 | 2 | 3 | 4;
++  /** Preview adapter's public skin.ini per-column overrides, translated to internal styles. */
++  bodyStyles?: (0 | 2 | 3 | undefined)[];
++  /** Keys are key*, note*, key0, note0, note0H/L/T; values specify upscroll sprite mirroring. */
++  upscrollFlips?: Record<string, boolean>;
+   /** 480-space ×1.6. */
+   widthForNoteHeightScale?: number;
+   /** FPS for hold-light animation; default 24 if ≤0. */
+diff --git a/src/utils/scoreProcessor.ts b/src/utils/scoreProcessor.ts
+index dbdabc0..2a7ff61 100644
+--- a/src/utils/scoreProcessor.ts
++++ b/src/utils/scoreProcessor.ts
+@@ -53,7 +53,9 @@ export function computeDifficultyMultiplier(beatmap: BeatmapData): number {
+   }
+ 
+   // Stable's integer-second drainTime (/1000 truncates).
+-  const drainSec = Math.max(1, Math.trunc((lastEnd - first) / 1000));
++  const breakMs = beatmap.breaks.reduce((sum, b) => sum + Math.max(0,
++    Math.min(lastEnd, b.endTime) - Math.max(first, b.startTime)), 0);
++  const drainSec = Math.max(1, Math.trunc((lastEnd - first - breakMs) / 1000));
+   const density  = Math.min(16, Math.max(0, (hos.length / drainSec) * 8));
+ 
+   // Stable uses RAW .osu stats, not mod-adjusted (HR/EZ haven't modified yet).
+@@ -234,7 +236,8 @@ export function computeScoreTimeline(
+   beatmap: BeatmapData,
+   modDiff: ModDifficulty,
+ ): ScoreFrame[] {
+-  if (modDiff.isLazer) return computeScoreV3Timeline(results, beatmap, modDiff);
++  // Preview SV2 reuses standardised scoring; it is labelled an estimate, not stable parity.
++  if (modDiff.isLazer || (modDiff.mods & (1 << 29))) return computeScoreV3Timeline(results, beatmap, modDiff);
+   return computeScoreV1Timeline(results, beatmap, modDiff);
+ }
+ 
+@@ -342,13 +345,12 @@ function computeScoreV1Timeline(
+   let c300 = 0, c100 = 0, c50 = 0, miss = 0;
+ 
+   for (const e of events) {
+-    // Combo-bonus uses (combo - 1) so the first hit of a streak gets no bonus.
++    // ScoreV1 reads the old streak before the event changes combo (including slider ends).
++    const comboBefore = Math.max(combo - 1, 0);
+     if      (e.combo === 'reset')     combo = 0;
+     else if (e.combo === 'increment') combo += 1;
+     if (combo > maxCombo) maxCombo = combo;
+ 
+-    const comboBefore = Math.max(combo - 1, 0);
+-
+     if (e.kind === 'raw') {
+       score += e.value;
+     } else if (e.value > 0) {
+diff --git a/src/modding-preview.ts b/src/modding-preview.ts
+new file mode 100644
+--- /dev/null
++++ b/src/modding-preview.ts
+@@ -0,0 +1,116 @@
++import { unzipSync } from 'fflate';
++import { parseBeatmap } from './parsers/BeatmapParser';
++import { loadBeatmapSet } from './parsers/BeatmapSetLoader';
++import { createReplaySession, buildSkin as composeSkin, type BeatmapAssets } from './session';
++import { md5 } from './utils/md5';
++import { applyStacking } from './utils/stacking';
++import { computeModDifficulty } from './utils/modDifficulty';
++import { synthesizeAutoReplay } from './utils/autoReplay';
++import { generateStdAutoReplay, stdTimingOffsets } from './rulesets/std/autoGenerator';
++import { generateTaikoAutoReplay } from './rulesets/taiko/autoGenerator';
++import { generateManiaAutoReplay } from './rulesets/mania/autoGenerator';
++import { generateCatchAutoReplay } from './rulesets/catch/autoGenerator';
++import { convertBeatmapToCatch } from './rulesets/catch/converter';
++import { applyPositionOffsets } from './rulesets/catch/positions';
++import type { SkinAssets } from './types';
++export { loadPreviewSkin, previewSkinLimit, previewSkinConfig } from './parsers/PreviewSkinLoader';
++export { editorSnapLines } from './renderer/EditorGuides';
++export { tintBitmap } from './renderer/HitObjectRenderer';
++export function buildSkin(base:SkinAssets,overlay?:SkinAssets,options:{mode?:number}={}) {
++    const skin=composeSkin(base,overlay,options);
++    // Preview imports are partial; merged families still honor explicit blank sprites.
++    return {...skin,spinnerImages:new Map([...skin.images].filter(([name])=>/^spinner-/i.test(name)))};
++}
++
++export const archiveLimit = 160 * 1024 * 1024;
++
++export function openArchive(buffer: ArrayBuffer) {
++    const bytes = new Uint8Array(buffer);
++    if (bytes.length > archiveLimit || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
++        throw Error('Choose a readable beatmap archive (.osz, up to 160 MB).');
++    }
++    let expanded = 0, entries = 0;
++    const files = unzipSync(bytes, { filter: entry => {
++        if (++entries > 20000) throw Error('This archive contains too many files.');
++        if (!/\.(osu|osb|png|jpe?g|bmp|gif|webp|wav|mp3|ogg|opus|m4a|mp4|webm|avi|mpg|mpeg|mkv|mov)$/i.test(entry.name)) return false;
++        const limit = /\.(osu|osb)$/i.test(entry.name) ? 4 * 1024 * 1024 : archiveLimit;
++        if (entry.originalSize > limit || (expanded += entry.originalSize) > 320 * 1024 * 1024) {
++            throw Error('The expanded beatmap archive is too large.');
++        }
++        return true;
++    }});
++    if (!Object.keys(files).some(name => /\.osu$/i.test(name))) throw Error('The archive has no .osu difficulties.');
++    return files;
++}
++
++export async function loadPreviewMedia(files: ReturnType<typeof openArchive> | null,
++    mapBytes: Uint8Array, audioContext: AudioContext): Promise<Omit<BeatmapAssets, 'beatmap'>> {
++    if (!files) return {
++        songBuffer: null, background: null, beatmapSounds: new Map(),
++        storyboard: null, storyboardImages: new Map(), video: null,
++    };
++    const assets = await loadBeatmapSet(files, md5(mapBytes), audioContext, undefined, {
++        storyboard: true, video: true, storyboardBitmapBudgetBytes: 100 * 1024 * 1024,
++    });
++    const { audioBuffer: songBuffer, background, beatmapSounds, storyboard, storyboardImages, video } = assets;
++    return { songBuffer, background, beatmapSounds, storyboard, storyboardImages, video };
++}
++
++export async function createPreview(canvas: HTMLCanvasElement, audioContext: AudioContext,
++    media: Omit<BeatmapAssets, 'beatmap'>, mapBytes: Uint8Array, skin: SkinAssets, mods: number,
++    options: {humanAutoplay?:boolean} = {}) {
++    const hash = md5(mapBytes);
++    const beatmap = parseBeatmap(new TextDecoder().decode(mapBytes));
++    beatmap.rawOsu = mapBytes;
++    const length = beatmap.hitObjects.length + beatmap.maniaHolds.length;
++    if (!length) throw Error('This difficulty has no objects to preview.');
++    if (length > 80000) throw Error('This difficulty is too large to animate in the browser.');
++    const replay = synthesizeAutoReplay(beatmap, hash, [], mods);
++    const difficulty = computeModDifficulty(beatmap, replay);
++    let frames,visualFrames;
++    switch (beatmap.mode) {
++        case 0:
++            applyStacking(beatmap, difficulty);
++            if(options.humanAutoplay===true){
++                const seed=parseInt(hash.slice(0,8),16);
++                const timingOffsets=stdTimingOffsets(beatmap,difficulty,seed);
++                frames=generateStdAutoReplay(beatmap,difficulty,false,{seed,timingOffsets});
++                visualFrames=generateStdAutoReplay(beatmap,difficulty,true,{seed,timingOffsets});
++            } else frames = generateStdAutoReplay(beatmap, difficulty);
++            break;
++        case 1:
++            frames = generateTaikoAutoReplay(beatmap, difficulty);
++            break;
++        case 2: {
++            const objects = convertBeatmapToCatch(beatmap, difficulty);
++            applyPositionOffsets(objects, beatmap, difficulty);
++            frames = generateCatchAutoReplay(objects, difficulty);
++            break;
++        }
++        case 3:
++            frames = generateManiaAutoReplay(beatmap, difficulty);
++            break;
++        default:
++            throw Error('This .osu file has an unsupported game mode.');
++    }
++    const last = frames.at(-1);
++    if (last) {
++        frames.push({ ...last, time: Math.max(last.time + 1200, (media.songBuffer?.duration ?? 0) * 1000), keys: 0 });
++    }
++    const session = await createReplaySession({
++        canvas, audioContext, replay: synthesizeAutoReplay(beatmap, hash, frames, mods), skin,
++        beatmapSet: { ...media, beatmap },
++    });
++    if(visualFrames)session.renderer.options.previewCursorReplay=synthesizeAutoReplay(beatmap,hash,visualFrames,mods);
++    session.renderer.options.showJudgement = false;
++    session.renderer.options.showKiai = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
++    session.renderer.options.showKeyOverlay = false;
++    session.renderer.options.previewTapHoldMs = 80;
++    session.renderer.options.showURBar = false;
++    session.renderer.options.showModIcons = false;
++    session.renderer.options.backgroundDim = 0.53;
++    session.renderer.options.modHidden = difficulty.isHD;
++    session.audioSync.setSongVolume(0.7);
++    session.audioSync.setEffectsVolume(0.38);
++    return session;
++}
+diff --git a/src/parsers/PreviewSkinLoader.ts b/src/parsers/PreviewSkinLoader.ts
+new file mode 100644
+--- /dev/null
++++ b/src/parsers/PreviewSkinLoader.ts
+@@ -0,0 +1,197 @@
++// Local preview import only. No audio, executable files, URLs or remote requests.
++import { Unzip, UnzipInflate } from 'fflate';
++import { parseSkinIni } from './SkinLoader';
++import type { SkinAssets } from '../types';
++
++export const previewSkinLimit = 64 * 1024 * 1024;
++const expandedLimit = 96 * 1024 * 1024;
++const pixelLimit = 64 * 1024 * 1024;
++const keys: Record<string,RegExp> = {
++  General:/^(Name|Version|AllowSliderBallTint|AnimationFramerate)$/,
++  Colours:/^(Combo[1-9]\d?|SliderBorder|SliderTrackOverride)$/,
++  Fonts:/^(HitCirclePrefix|HitCircleOverlap|ScorePrefix|ComboPrefix)$/,
++  Mania:/^(Keys|HitPosition|ColumnWidth|ColumnSpacing|ColumnLineWidth|BarlineHeight|JudgementLine|KeysUnderNotes|UpsideDown|LightPosition|ScorePosition|ComboPosition|NoteBodyStyle|WidthForNoteHeightScale|LightFramePerSecond|ColourColumnLine|ColourJudgementLine|Colour[1-9]\d?|ColourLight[1-9]\d?|(?:NoteImage\d+(?:H|L|T)?|KeyImage\d+D?)|Stage(?:Hint|Light|Left|Right)|Lighting[NL])$/,
++};
++function safePath(name: string): string {
++  const path=name.replace(/\\/g,'/');
++  if (/^[a-z][a-z0-9+.-]*:|^\/|[\x00-\x1f]/i.test(path) || path.split('/').some(part=>part==='..'||part==='.')) throw Error('The skin contains an unsafe path.');
++  return path.toLowerCase();
++}
++export function previewSkinConfig(text?: string) {
++  if (text===undefined) return {config:{...parseSkinIni(''),version:'latest'},warnings:[] as string[]};
++  const accepted:string[]=[], ignored=new Set<string>();
++  const extras:{keys:number; flips:Record<string,boolean>; bodies:(0|2|3|undefined)[]}[]=[];
++  let extra:typeof extras[number]|undefined;
++  let section='';
++  for(const raw of text.replace(/^\uFEFF/,'').split(/\r?\n/)) {
++    const line=raw.replace(/\s+\/\/.*$/,'').trim();
++    if(!line || line.startsWith('//') || line.startsWith(';')) continue;
++    if(line.startsWith('[')) {
++      section=/^\[([^\]]+)\]$/.exec(line)?.[1]||'';accepted.push(line);
++      extra=section==='Mania'?{keys:0,flips:{},bodies:[]}:undefined;
++      if(extra)extras.push(extra);
++      continue;
++    }
++    const colon=line.indexOf(':');if(colon<0)continue;
++    const key=line.slice(0,colon).trim(), value=line.slice(colon+1).trim();
++    if(extra) {
++      const flip=/^(Key|Note)FlipWhenUpsideDown(\d{1,2})?([HLT])?$/.exec(key);
++      const body=/^NoteBodyStyle(\d{1,2})$/.exec(key);
++      if(flip) {
++        if(!/^[01]$/.test(value))throw Error('Flip settings must be 0 or 1.');
++        extra.flips[flip[1]!.toLowerCase()+(flip[2]??'*')+(flip[3]??'')]=value==='1';continue;
++      }
++      if(body) {
++        if(!/^[012]$/.test(value))throw Error('NoteBodyStyle must be 0, 1 or 2.');
++        extra.bodies[+body[1]!]=([0,2,3] as const)[+value];continue;
++      }
++      if(key==='Keys')extra.keys=+value;
++    }
++    if(!keys[section]?.test(key)) {ignored.add(key);continue;}
++    if(/Prefix$|^(NoteImage|KeyImage|Stage|Lighting)/.test(key)) safePath(value);
++    if(key==='Keys' && (!/^\d+$/.test(value) || +value<1 || +value>18)) throw Error('Preview skins support mania sections from 1K to 18K.');
++    if(key==='NoteBodyStyle' && !/^[012]$/.test(value)) throw Error('NoteBodyStyle must be 0, 1 or 2.');
++    // Translate public body-style values to this renderer's internal repeat modes.
++    accepted.push(key+': '+(key==='NoteBodyStyle' ? ['0','2','3'][+value] : value));
++  }
++  const config=parseSkinIni(accepted.join('\n'));
++  for(const section of config.maniaSections){
++    if(section.columnWidth?.some(width=>!Number.isFinite(width)||width<1||width>512))throw Error('Mania column widths must be between 1 and 512.');
++    if(section.widthForNoteHeightScale!==undefined && (section.widthForNoteHeightScale<1||section.widthForNoteHeightScale>512))throw Error('Mania note height scaling must be between 1 and 512.');
++  }
++  if(config.version==='latest'||parseFloat(config.version)>=2.5) {
++    const valid=extras.filter(section=>section.keys>0);
++    config.maniaSections.forEach((section,index)=>{
++      section.upscrollFlips=valid[index]?.flips;
++      section.bodyStyles=valid[index]?.bodies;
++      section.noteBodyStyle??=2;
++    });
++  } else for(const section of config.maniaSections)section.noteBodyStyle=undefined;
++  return {config,warnings:ignored.size ? ['Some skin.ini settings are not used by this preview ('+ignored.size+').'] : []};
++}
++// Some legacy Percy strips are uncompressed RGBA TIFFs saved with a .png name.
++// Read only the single-strip, top-left layout. Other TIFF formats stay unsupported.
++function legacyHoldStrip(data: Uint8Array) {
++  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
++  if (data.length < 10 || view.getUint32(0) !== 0x49492a00) return;
++  const dir = view.getUint32(4, true);
++  if (dir > data.length - 2) return;
++  const count = view.getUint16(dir, true);
++  if (count > 128 || dir + 2 + count * 12 + 4 > data.length) return;
++  const tags = new Map<number, number>();
++  let rgba8 = false;
++  for (let i = 0; i < count; i++) {
++    const pos = dir + 2 + 12 * i;
++    const tag = view.getUint16(pos, true), type = view.getUint16(pos + 2, true);
++    const length = view.getUint32(pos + 4, true), value = view.getUint32(pos + 8, true);
++    if (tag === 258 && type === 3 && length === 4 && value <= data.length - 8) {
++      rgba8 = [0, 2, 4, 6].every(offset => view.getUint16(value + offset, true) === 8);
++    } else if (length === 1 && (type === 3 || type === 4)) {
++      tags.set(tag, type === 3 ? view.getUint16(pos + 8, true) : value);
++    }
++  }
++  const width = tags.get(256), height = tags.get(257), offset = tags.get(273);
++  const alpha = tags.get(338);
++  if (!width || !height || offset === undefined || !rgba8 || (alpha !== 1 && alpha !== 2) ||
++      tags.get(259) !== 1 || tags.get(262) !== 2 || tags.get(277) !== 4 ||
++      (tags.get(274) ?? 1) !== 1 || (tags.get(284) ?? 1) !== 1 ||
++      (tags.get(278) ?? height) < height || tags.get(279) !== width * height * 4 ||
++      offset + width * height * 4 > data.length) return;
++  return {width, height, offset, associatedAlpha: alpha === 1};
++}
++
++export async function loadPreviewSkin(buffer: ArrayBuffer) {
++  const bytes=new Uint8Array(buffer);
++  if(bytes.length>previewSkinLimit || bytes[0]!==0x50 || bytes[1]!==0x4b) throw Error('Choose a readable .osk up to 64 MB.');
++  let count=0, expanded=0;
++  const seen=new Set<string>(), files:Record<string,Uint8Array>={};
++  const unzip=new Unzip(file=>{
++    const name=safePath(file.name);
++    if(++count>4096)throw Error('This skin contains too many files (limit 4,096).');
++    if(seen.has(name))throw Error('This skin has conflicting file paths.');
++    seen.add(name);
++    if(!/\.png$/.test(name)&&name!=='skin.ini')return;
++    const limit=name==='skin.ini'?256*1024:32*1024*1024;
++    if((file.originalSize??0)>limit)throw Error('The expanded skin is too large.');
++    let length=0;
++    const chunks:Uint8Array[]=[];
++    file.ondata=(error,data,final)=>{
++      if(error)throw error;
++      length+=data.length;expanded+=data.length;
++      if(length>limit||expanded>expandedLimit)throw Error('The expanded skin is too large.');
++      chunks.push(data);
++      if(final){
++        if(file.originalSize!==undefined&&length!==file.originalSize)throw Error('The skin archive has inconsistent file sizes.');
++        const bytes=new Uint8Array(length);let offset=0;
++        for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
++        files[name]=bytes;
++      }
++    };
++    file.start();
++  });
++  unzip.register(UnzipInflate);
++  // Bound actual inflate work per push, not just untrusted ZIP size metadata.
++  for(let offset=0;offset<bytes.length;offset+=4096){
++    unzip.push(bytes.subarray(offset,offset+4096),offset+4096>=bytes.length);
++    if(offset&&offset%(256*1024)===0)await new Promise(resolve=>setTimeout(resolve,0));
++  }
++  if(!seen.has('skin.ini')&&[...seen].some(name=>name.endsWith('/skin.ini')))throw Error('The skin.ini must be at the archive root. Export the skin as .osk first.');
++  const normalized=Object.entries(files).map(([name,data])=>[safePath(name),data] as const);
++  const actual=normalized.reduce((total,[,data])=>total+data.byteLength,0);
++  if(actual>expandedLimit)throw Error('The expanded skin is too large.');
++  const ini=normalized.find(([name])=>name==='skin.ini');
++  const {config,warnings}=previewSkinConfig(ini?new TextDecoder().decode(ini[1]):undefined);
++  const referenced=new Set<string>([config.hitCirclePrefix,config.scorePrefix,config.comboPrefix]);
++  const holdPieces = new Set<string>();
++  for (const section of config.maniaSections) {
++    for (const [key, value] of Object.entries(section.imageLookups)) {
++      const stem = value.toLowerCase().replace(/\.png$/, '').replace(/@2x$/, '');
++      section.imageLookups[key] = stem;
++      referenced.add(stem);
++      if (/^noteimage\d+[hlt]$/.test(key)) holdPieces.add(stem);
++    }
++  }
++  const used=(name:string)=>{
++    const stem=name.replace(/(?:@2x)?\.png$/,'');
++    return /^(?:hitcircle|approachcircle|cursor|slider|reversearrow|followpoint|spinner-|default-|score-|combo-|hit(?:0|50|100|300)|pippidon|taiko|fruit-|mania-|lighting[ln])/.test(stem) ||
++      [...referenced].some(prefix=>stem===prefix||stem.startsWith(prefix+'-'));
++  };
++  const images=new Map<string,ImageBitmap>();
++  let pixels=0;
++  try {
++    for(const [name,data] of [...normalized].sort(([a],[b])=>Number(b.endsWith('@2x.png'))-Number(a.endsWith('@2x.png')))) {
++      if(!name.endsWith('.png')||!used(name))continue;
++      if(!name.endsWith('@2x.png')&&images.has(name.replace(/\.png$/,'@2x.png')))continue;
++      const stem = name.replace(/(?:@2x)?\.png$/, '').replace(/-\d+$/, '');
++      const holdPiece = holdPieces.has(stem) || /^mania-note[12s][hlt]$/.test(stem);
++      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
++      const png = data.length >= 24 && view.getBigUint64(0) === 0x89504e470d0a1a0an;
++      const strip = !png && holdPiece ? legacyHoldStrip(data) : undefined;
++      if (!png && !strip) {warnings.push('An unsupported or malformed image was skipped.');continue;}
++      const w = strip?.width ?? view.getUint32(16), h = strip?.height ?? view.getUint32(20);
++      if(!w||!h||w>32768||h>(holdPiece && w<=512 ? 65535 : 32768)||(pixels+=w*h)>pixelLimit)throw Error('Skin gameplay images exceed the 256 MB decoded-image budget.');
++      let image:ImageBitmap;
++      try {
++        if (strip) {
++          const rgba = new Uint8ClampedArray(w * h * 4);
++          rgba.set(data.subarray(strip.offset, strip.offset + rgba.length));
++          if (strip.associatedAlpha) {
++            for (let i = 0; i < rgba.length; i += 4) {
++              const alpha = rgba[i + 3]!;
++              if (alpha > 0 && alpha < 255) {
++                for (let c = 0; c < 3; c++) rgba[i+c] = rgba[i+c]! * 255 / alpha;
++              }
++            }
++          }
++          image = await createImageBitmap(new ImageData(rgba, w, h));
++        } else image = await createImageBitmap(new Blob([data as Uint8Array<ArrayBuffer>],{type:'image/png'}));
++      }
++      catch {warnings.push('An unreadable image was skipped.');continue;}
++      if(image.width!==w||image.height!==h){image.close();throw Error('The skin image dimensions are inconsistent.');}
++      images.set(name,image);
++    }
++    if(!images.size)throw Error('No usable PNG skin images were found.');
++    const skin:SkinAssets={images,sounds:new Map(),spinnerImages:new Map(),config};
++    return {skin,warnings:[...new Set(warnings)]};
++  } catch(error) {for(const image of images.values())image.close();throw error;}
++}
+diff --git a/src/renderer/EditorGuides.ts b/src/renderer/EditorGuides.ts
+new file mode 100644
+--- /dev/null
++++ b/src/renderer/EditorGuides.ts
+@@ -0,0 +1,95 @@
++import type { BeatmapData } from '../types';
++import { OFFSET_X, OFFSET_Y, SCALE } from './playfield';
++
++const snapColours: Record<number, string> = {
++  1: '#dedede', 2: '#e44049', 4: '#438bff', 8: '#e1cb29', 16: '#9ca1a8',
++  3: '#dc55df', 6: '#ad78cb', 12: '#8276af',
++};
++
++type Beat = {time:number;beatLength:number;meter?:number};
++export function editorSnapLines(points:readonly Beat[],start:number,end:number,divisor:number) {
++  const lines:{time:number;colour:string;major:boolean;denominator:number}[]=[];
++  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isInteger(divisor)||divisor<1||divisor>16)return lines;
++  for(let i=0;i<points.length&&lines.length<1024;i++){
++    const beat=points[i]!;if(beat.beatLength<=0||!Number.isFinite(beat.beatLength))continue;
++    const until=Math.min(end,points[i+1]?.time??end),from=Math.max(start,i?beat.time:start);
++    if(until<=from)continue;
++    const step=beat.beatLength/divisor;
++    for(let n=Math.ceil((from-beat.time)/step-1e-7);beat.time+n*step<until-1e-7&&lines.length<1024;n++){
++      let a=Math.abs(n),b=divisor;while(b){const r=a%b;a=b;b=r;}
++      const denominator=divisor/(a||divisor);
++      const colour = snapColours[denominator] ?? '#e99b6c';
++      lines.push({time:beat.time+n*step,colour,denominator,major:n%(divisor*(beat.meter||4))===0});
++    }
++  }
++  return lines;
++}
++const timing=new WeakMap<BeatmapData,Beat[]>();
++function beatPoints(map: BeatmapData): Beat[] {
++  let beats = timing.get(map);
++  if (!beats) {
++    beats = map.timingPoints.filter(point => !point.inherited && point.beatLength > 0);
++    timing.set(map, beats);
++  }
++  return beats;
++}
++
++export type EditorWaveform = {peaks: Float32Array; binsPerMs: number};
++
++export function drawLaneWaveform(ctx: CanvasRenderingContext2D, wave: EditorWaveform,
++  start: number, end: number, project: (time: number) => number,
++  vertical: boolean, from: number, to: number): void {
++  const first = Math.max(0, Math.floor(start * wave.binsPerMs));
++  const last = Math.min(wave.peaks.length, Math.ceil(end * wave.binsPerMs));
++  const step = Math.max(1, Math.ceil((last - first) / 600));
++  const middle = (from + to) / 2;
++  const scale = (to - from) * .36;
++  ctx.save();
++  ctx.globalAlpha = .3;
++  ctx.fillStyle = '#dcf1ff';
++  for (let i = first; i < last; i += step) {
++    let peak = 0;
++    for (let j = i; j < Math.min(i + step, last); j++) peak = Math.max(peak, wave.peaks[j]!);
++    if (!peak) continue;
++    const position = project(i / wave.binsPerMs);
++    const next = project((i + step) / wave.binsPerMs);
++    if (!Number.isFinite(position) || !Number.isFinite(next)) continue;
++    // Keep decimated peaks narrow in large or discontinuously projected windows.
++    const band = Math.max(1, Math.min(6, Math.abs(next - position)));
++    const edge = next < position ? position - band : position;
++    const amplitude = Math.min(1, peak) * scale;
++    if (vertical) ctx.fillRect(edge, middle - amplitude, band, amplitude * 2);
++    else ctx.fillRect(middle - amplitude, edge, amplitude * 2, band);
++  }
++  ctx.restore();
++}
++
++export function drawSnapGuides(ctx: CanvasRenderingContext2D, map: BeatmapData,
++  start: number, end: number, divisor: number, project: (time: number) => number,
++  vertical: boolean, from: number, to: number, waveform?: EditorWaveform): void {
++  if (waveform) drawLaneWaveform(ctx, waveform, start, end, project, vertical, from, to);
++  if (!divisor) return;
++  // The canvas uses 1280 x 720 logical units even in a small floating drawer.
++  const scale = Math.min(ctx.canvas.clientWidth / 1280, ctx.canvas.clientHeight / 720) || 1;
++  const pixelsPerUnit = Math.abs(vertical ? ctx.getTransform().a : ctx.getTransform().d);
++  const pixelWidth = Math.max(1, Math.round(pixelsPerUnit / scale));
++  ctx.save();
++  ctx.globalAlpha = 0.9;
++  for (const tick of editorSnapLines(beatPoints(map), start, end, divisor)) {
++    const width = tick.major ? pixelWidth * 2 : pixelWidth;
++    const centre = project(tick.time);
++    if (!Number.isFinite(centre)) continue;
++    const edge = Math.round(centre * pixelsPerUnit - width / 2) / pixelsPerUnit;
++    ctx.fillStyle = tick.colour;
++    if (vertical) ctx.fillRect(edge, from, width / pixelsPerUnit, to - from);
++    else ctx.fillRect(from, edge, to - from, width / pixelsPerUnit);
++  }
++  ctx.restore();
++}
++
++export function drawSpatialGrid(ctx:CanvasRenderingContext2D):void {
++  ctx.save();ctx.strokeStyle='#ffffff20';ctx.lineWidth=.75;ctx.beginPath();
++  for(let x=0;x<=512;x+=32){ctx.moveTo(OFFSET_X+x*SCALE,OFFSET_Y);ctx.lineTo(OFFSET_X+x*SCALE,OFFSET_Y+384*SCALE);}
++  for(let y=0;y<=384;y+=32){ctx.moveTo(OFFSET_X,OFFSET_Y+y*SCALE);ctx.lineTo(OFFSET_X+512*SCALE,OFFSET_Y+y*SCALE);}
++  ctx.stroke();ctx.restore();
++}
+diff --git a/src/renderer/EditorHover.ts b/src/renderer/EditorHover.ts
+new file mode 100644
+--- /dev/null
++++ b/src/renderer/EditorHover.ts
+@@ -0,0 +1,119 @@
++type Point = { x: number; y: number };
++const pointers = new WeakMap<CanvasRenderingContext2D, Point>();
++const selections = new WeakMap<CanvasRenderingContext2D, ReadonlySet<number>>();
++export type EditorRect = {left:number;top:number;right:number;bottom:number};
++type EditorObject=EditorRect&{index:number};
++const objects=new WeakMap<CanvasRenderingContext2D,EditorObject[]>();
++const frameParents=new WeakMap<CanvasRenderingContext2D,CanvasRenderingContext2D>();
++export function beginEditorFrame(ctx:CanvasRenderingContext2D):void {objects.set(ctx,[]);frameParents.delete(ctx);}
++export function endSharedEditorFrame(ctx:CanvasRenderingContext2D):void {
++  frameParents.delete(ctx);objects.delete(ctx);pointers.delete(ctx);selections.delete(ctx);
++}
++export function shareEditorFrame(child:CanvasRenderingContext2D,parent:CanvasRenderingContext2D):void {
++  objects.set(child,objects.get(parent)??[]);
++  frameParents.set(child,parent);
++  const pointer=pointers.get(parent);
++  if(pointer){const m=parent.getTransform().inverse(),scale=child.canvas.width/1280;
++    setEditorPointer(child,{x:(m.a*pointer.x+m.c*pointer.y+m.e)*scale,y:(m.b*pointer.x+m.d*pointer.y+m.f)*scale});
++  }else setEditorPointer(child,undefined);
++  setEditorSelection(child,selections.get(parent));
++}
++function remember(ctx:CanvasRenderingContext2D,index:number|undefined,left:number,top:number,right:number,bottom:number):void {
++  const list=objects.get(ctx);if(!list||index===undefined)return;
++  const matrix=ctx.getTransform(),scale=ctx.canvas.width/1280;
++  const parent=frameParents.get(ctx),parentMatrix=parent?.getTransform(),parentScale=parent?parent.canvas.width/1280:1;
++  const points=[[left,top],[right,top],[left,bottom],[right,bottom]].map(([x,y])=>{
++    const px=(matrix.a*x!+matrix.c*y!+matrix.e)/scale,py=(matrix.b*x!+matrix.d*y!+matrix.f)/scale;
++    return parentMatrix?{x:(parentMatrix.a*px+parentMatrix.c*py+parentMatrix.e)/parentScale,y:(parentMatrix.b*px+parentMatrix.d*py+parentMatrix.f)/parentScale}:{x:px,y:py};
++  });
++  list.push({index,left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))});
++}
++export function editorObjectsInRect(ctx:CanvasRenderingContext2D,rect:EditorRect):Set<number> {
++  return new Set((objects.get(ctx)??[]).filter(o=>o.right>=rect.left&&o.left<=rect.right&&o.bottom>=rect.top&&o.top<=rect.bottom).map(o=>o.index));
++}
++
++export function setEditorSelection(ctx: CanvasRenderingContext2D, selection: ReadonlySet<number> | undefined): void {
++  if (selection) selections.set(ctx, selection);
++  else selections.delete(ctx);
++}
++
++export function isEditorSelected(ctx: CanvasRenderingContext2D, index: number): boolean {
++  return selections.get(ctx)?.has(index) ?? false;
++}
++
++export function setEditorPointer(ctx: CanvasRenderingContext2D, pointer: Point | undefined): void {
++  if (pointer) pointers.set(ctx, pointer);
++  else pointers.delete(ctx);
++}
++
++function outline(ctx: CanvasRenderingContext2D, path: Path2D): void {
++  ctx.save();
++  ctx.globalAlpha = 0.96;
++  ctx.strokeStyle = '#6cff5c';
++  ctx.lineWidth = 3.5;
++  ctx.shadowColor = '#142b10';
++  ctx.shadowBlur = 3;
++  ctx.setLineDash([6, 4]);
++  ctx.stroke(path);
++  ctx.restore();
++}
++
++export function hoverCircle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, index?: number): void {
++  remember(ctx,index,x-radius,y-radius,x+radius,y+radius);
++  const pointer = pointers.get(ctx);
++  const selected = index !== undefined && selections.get(ctx)?.has(index);
++  if (!pointer && !selected) return;
++  const path = new Path2D();
++  path.arc(x, y, radius + 3, 0, Math.PI * 2);
++  if (selected || (pointer && ctx.isPointInPath(path, pointer.x, pointer.y))) outline(ctx, path);
++}
++
++export function hoverRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, index?: number): void {
++  remember(ctx,index,x,y,x+width,y+height);
++  const pointer = pointers.get(ctx);
++  const selected = index !== undefined && selections.get(ctx)?.has(index);
++  if (!pointer && !selected) return;
++  const path = new Path2D();
++  path.rect(x, y, width, height);
++  if (selected || (pointer && ctx.isPointInPath(path, pointer.x, pointer.y))) outline(ctx, path);
++}
++
++export function hoverSlider(ctx: CanvasRenderingContext2D, points: Point[], controls: Point[], radius: number,
++    project: (x: number, y: number) => readonly [number, number], index?: number): void {
++  if(points.length){let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
++    for(const point of points){const [x,y]=project(point.x,point.y);left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
++    remember(ctx,index,left-radius,top-radius,right+radius,bottom+radius);}
++  const pointer = pointers.get(ctx);
++  const selected = index !== undefined && selections.get(ctx)?.has(index);
++  if ((!pointer && !selected) || points.length < 2) return;
++  const track = new Path2D();
++  track.moveTo(...project(points[0]!.x, points[0]!.y));
++  for (let i = 1; i < points.length; i++) track.lineTo(...project(points[i]!.x, points[i]!.y));
++  ctx.save();
++  ctx.lineWidth = radius * 2;
++  ctx.lineCap = ctx.lineJoin = 'round';
++  const hit = selected || (pointer && ctx.isPointInStroke(track, pointer.x, pointer.y));
++  ctx.restore();
++  if (!hit) return;
++
++  ctx.save();
++  ctx.globalAlpha = 0.95;
++  ctx.strokeStyle = selected ? '#6cff5c' : '#e6efff';
++  ctx.lineWidth = selected ? 3 : 1.4;
++  ctx.stroke(track);
++  const guides = new Path2D();
++  const handles = controls.map(point => project(point.x, point.y));
++  handles.forEach(([x, y], index) => index ? guides.lineTo(x, y) : guides.moveTo(x, y));
++  ctx.strokeStyle = '#90b9e4';
++  ctx.setLineDash([3, 4]);
++  ctx.stroke(guides);
++  ctx.setLineDash([]);
++  ctx.fillStyle = '#e1edff';
++  for (const [x, y] of handles) ctx.fillRect(x - 3, y - 3, 6, 6);
++  ctx.restore();
++  for (const p of [points[0]!, points[points.length - 1]!]) {
++    const ring = new Path2D();
++    ring.arc(...project(p.x, p.y), radius + 4, 0, 2 * Math.PI);
++    outline(ctx, ring);
++  }
++}
+diff --git a/src/renderer/KiaiRenderer.ts b/src/renderer/KiaiRenderer.ts
+new file mode 100644
+--- /dev/null
++++ b/src/renderer/KiaiRenderer.ts
+@@ -0,0 +1,22 @@
++import type { BeatmapData } from '../types';
++
++/** Seekable beat-synced edge glow; no particles or accumulated animation state. */
++export function drawKiai(ctx:CanvasRenderingContext2D,beatmap:BeatmapData,time:number,width:number,height:number):void {
++  let active=false,found=false,beatLength=500,origin=0;
++  for(let i=beatmap.timingPoints.length-1;i>=0;i--){
++    const point=beatmap.timingPoints[i]!;
++    if(point.time>time)continue;
++    if(!found){active=point.kiai;found=true;if(!active)return;}
++    if(point.beatLength>0){beatLength=point.beatLength;origin=point.time;break;}
++  }
++  if(!active)return;
++  const phase=((time-origin)%beatLength+beatLength)%beatLength/beatLength;
++  const alpha=.06+.12*(1-phase)**2;
++  ctx.save();
++  for(const [from,to] of [[0,width*.1],[width,width*.9]]){
++    const glow=ctx.createLinearGradient(from!,0,to!,0);
++    glow.addColorStop(0,`rgba(255,225,150,${alpha})`);glow.addColorStop(1,'rgba(255,225,150,0)');
++    ctx.fillStyle=glow;ctx.fillRect(Math.min(from!,to!),0,Math.abs(to!-from!),height);
++  }
++  ctx.restore();
++}

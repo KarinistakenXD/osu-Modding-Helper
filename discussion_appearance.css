@@ -1,0 +1,249 @@
+/* Soft Tint for native discussion cards and published post content. */
+[data-kmh-moving-stripe] { position: relative; }
+[data-kmh-moving-stripe]::after { content: ''; position: absolute; pointer-events: none; bottom: 0; left: 0; height: 3px; width: var(--kmh-tab-width); transform: translateX(var(--kmh-tab-x)); border-radius: 2px; background: hsl(var(--hsl-h1, 200 80% 70%)); transition: transform .18s ease-out, width .18s ease-out; }
+[data-kmh-moving-stripe] .page-mode-link__stripe { opacity: 0; }
+@keyframes kmh-image-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes kmh-guide-in { from { opacity: 0; transform: translateX(32px); } to { opacity: 1; transform: translateX(0); } }
+.kmh-preview-lightbox[open] img { animation: kmh-image-in .18s ease-out; }
+#custom-rc-panel { animation: kmh-guide-in .2s ease-out; }
+.kmh-settings-tab,.kmh-category-toggle,.kmh-map-modes button,.kmh-map-diffs button { transition: background-color .14s ease-out, color .14s ease-out, border-color .14s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+    [data-kmh-moving-stripe]::after,.kmh-settings-tab,.kmh-category-toggle,.kmh-map-modes button,.kmh-map-diffs button { transition: none; }
+    .kmh-preview-lightbox[open] img,#custom-rc-panel { animation: none; }
+}
+[data-kmh-discussion-appearance] {
+  --kmh-card-depth: 0 3px 12px rgb(0 0 0 / .17);
+  --kmh-card-outline: rgb(193 218 229 / .09);
+  --kmh-type-wash: 4%;
+  --kmh-resolved-edge: rgb(139 214 85 / .34);
+  --kmh-resolved-glow: rgb(118 205 65 / .17);
+  --kmh-resolved-wash: rgb(118 205 65 / .1);
+  --kmh-cover-overlay: 91%;
+}
+
+[data-kmh-discussion-appearance~="enhanced"] {
+  --kmh-card-depth: 0 5px 17px rgb(0 0 0 / .24);
+  --kmh-card-outline: rgb(193 218 229 / .15);
+  --kmh-type-wash: 7%;
+  --kmh-resolved-edge: rgb(139 214 85 / .52);
+  --kmh-resolved-glow: rgb(118 205 65 / .25);
+  --kmh-resolved-wash: rgb(118 205 65 / .15);
+  --kmh-cover-overlay: 87%;
+}
+
+[data-kmh-discussion-appearance~="cover"] .beatmap-discussions__discussions {
+  --kmh-discussion-canvas: hsl(var(--hsl-b5, 215 17% 13%));
+  background-image:
+    linear-gradient(90deg, var(--kmh-discussion-canvas), color-mix(in srgb, var(--kmh-discussion-canvas) var(--kmh-cover-overlay), transparent)),
+    var(--kmh-discussion-cover);
+  background-repeat: no-repeat;
+  background-position: left top, right top;
+  background-size: 100% 100%, min(95%, 760px) auto;
+}
+
+:is([data-kmh-discussion-appearance~="subtle"], [data-kmh-discussion-appearance~="enhanced"])
+  .beatmap-discussions .beatmap-discussion:not(.beatmap-discussion--preview, .beatmap-discussion--highlighted) > .beatmap-discussion__discussion {
+  outline: 1px solid var(--kmh-card-outline);
+  outline-offset: -1px;
+  box-shadow: var(--kmh-card-depth);
+}
+
+[data-kmh-discussion-appearance~="accents"] .beatmap-discussions
+  .beatmap-discussion:not(.beatmap-discussion--preview) > .beatmap-discussion__discussion > .beatmap-discussion__top {
+  background-image: linear-gradient(100deg, color-mix(in srgb, var(--discussion-colour, transparent) var(--kmh-type-wash), transparent), transparent 75%);
+}
+
+[data-kmh-discussion-appearance~="resolved"] .beatmap-discussions
+  .beatmap-discussion:not(.beatmap-discussion--preview, .beatmap-discussion--highlighted) > .beatmap-discussion__discussion:has(> .beatmap-discussion__line--resolved) {
+  outline-color: var(--kmh-resolved-edge);
+  box-shadow: var(--kmh-card-depth), 0 0 16px var(--kmh-resolved-glow);
+}
+
+[data-kmh-discussion-appearance~="resolved"] .beatmap-discussions
+  .beatmap-discussion:not(.beatmap-discussion--preview) > .beatmap-discussion__discussion:has(> .beatmap-discussion__line--resolved) > .beatmap-discussion__top {
+  background-image: linear-gradient(100deg, var(--kmh-resolved-wash), transparent 82%);
+}
+
+[data-kmh-discussion-appearance~="type"] .beatmap-discussions .beatmap-discussion-post__message .osu-md--discussions {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+[data-kmh-discussion-appearance~="images"] .beatmap-discussions .beatmap-discussion-post__message .osu-md--discussions img:not(.kmh-attachment-favicon) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 5px;
+  outline: 1px solid rgb(173 212 231 / .2);
+  outline-offset: -1px;
+  box-shadow: 0 3px 10px rgb(0 0 0 / .16);
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions a[data-kmh-link-chip] {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin-block: 1px;
+  padding: 2px 6px;
+  border: 1px solid #40525f;
+  border-radius: 6px;
+  background: #232f39;
+  color: #d8edf8;
+  font-size: .94em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions a[data-kmh-link-chip]:is(:hover, :focus-visible) {
+  background: #2b3d4a;
+  border-color: #64859b;
+  color: #f1fbff;
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions a[data-kmh-link-chip]:has(> .kmh-discussion-link-icon) {
+  position: relative;
+  padding-inline-start: calc(6px + 1.4em);
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions a[data-kmh-link-domain]::after {
+  content: " " attr(data-kmh-link-domain);
+  margin-inline-start: .55em;
+  color: #a7bdcd;
+  font-size: .82em;
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions .kmh-discussion-link-icon {
+  position: absolute;
+  inset-block-start: calc(2px + .2em);
+  inset-inline-start: 6px;
+  display: grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+}
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions .kmh-discussion-link-icon > :is(img, i) {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 1em;
+  line-height: 1;
+  text-align: center;
+}
+
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions .beatmap-discussion-post__actions .click-to-copy {
+  --kmh-action-hover: #8cdbf6;
+}
+
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions [data-kmh-report-action] {
+  --kmh-action-hover: #f6c57d;
+}
+
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions .beatmap-discussion-post__action--button[data-method="DELETE"] {
+  --kmh-action-hover: #ffa1a8;
+}
+
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions .beatmap-discussion-post__action--button[href*="/deny-kudosu"] {
+  --kmh-action-hover: #ffab8b;
+}
+
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions .beatmap-discussion-post__actions
+  :is(.click-to-copy, button.beatmap-discussion-post__action--button, a.beatmap-discussion-post__action--button):is(:hover, :focus-visible) {
+  color: var(--kmh-action-hover, hsl(var(--hsl-l1, 200 80% 75%)));
+}
+
+[data-kmh-discussion-appearance~="reopen"] .beatmap-discussions [data-kmh-reopen-type="suggestion"] {
+  --kmh-reopen-edge: #e0b15f;
+}
+
+[data-kmh-discussion-appearance~="reopen"] .beatmap-discussions [data-kmh-reopen-type="problem"] {
+  --kmh-reopen-edge: #f48f97;
+}
+
+[data-kmh-discussion-appearance~="reopen"] .beatmap-discussions .btn-osu-big[data-kmh-reopen-type] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kmh-reopen-edge) 67%, transparent);
+}
+
+[data-kmh-discussion-appearance~="reopen"] .beatmap-discussions .btn-osu-big[data-kmh-reopen-type] .btn-osu-big__icon {
+  color: var(--kmh-reopen-edge);
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions .osu-md--discussions pre:has(> [data-kmh-code-copy="block"]) {
+  position: relative;
+  padding-block-start: 32px;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions .osu-md--discussions pre:has(> [data-kmh-code-copy="block"]) > code {
+  display: block;
+  overflow-x: auto;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-code-copy] {
+  opacity: 0;
+  background: #283642;
+  border: 1px solid #4a6070;
+  border-radius: 4px;
+  color: #dbeaf5;
+  font: 600 11px/1.35 system-ui, sans-serif;
+  cursor: pointer;
+  user-select: none;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-code-copy="block"] {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 5px;
+  padding: 3px 7px;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-code-copy="inline"] {
+  margin-inline: 2px;
+  padding: 1px 3px;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions :is(
+  pre:hover > [data-kmh-code-copy], code:hover + [data-kmh-code-copy],
+  [data-kmh-code-copy]:is(:hover, :focus-visible, [data-kmh-copy-result])
+) {
+  opacity: 1;
+}
+
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-copy-result="success"] { color: #bfe79d; }
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-copy-result="error"] { color: #ffaeb5; }
+
+[data-kmh-discussion-appearance~="links"] .beatmap-discussions [data-kmh-link-chip]:focus-visible,
+[data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-code-copy]:focus-visible,
+[data-kmh-discussion-appearance~="actions"] .beatmap-discussions :is(.beatmap-discussion-post__action--button, .click-to-copy):focus-visible,
+[data-kmh-discussion-appearance~="reopen"] .beatmap-discussions [data-kmh-reopen-type]:focus-visible {
+  outline: 2px solid #8cdbf6;
+  outline-offset: 2px;
+}
+
+[data-kmh-code-status] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover: none) {
+  [data-kmh-discussion-appearance~="copy"] .beatmap-discussions [data-kmh-code-copy] { opacity: 1; }
+}
+
+body:has(> :is(#mod-helper-settings-modal, .kmh-workspace-overlay:not([hidden]), #kmh-preview-drawer[data-open]:not([data-minimized]))) > #kmh-account-notice { visibility: hidden; }
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-kmh-discussion-appearance~="images"] .beatmap-discussions .osu-md--discussions img:not(.kmh-attachment-favicon) {
+    transition: transform .22s cubic-bezier(.2,.75,.25,1);
+  }
+  [data-kmh-discussion-appearance~="images"] .beatmap-discussions .osu-md--discussions img:not(.kmh-attachment-favicon):hover {
+    transform: translateY(-2px) scale(1.025);
+  }
+}

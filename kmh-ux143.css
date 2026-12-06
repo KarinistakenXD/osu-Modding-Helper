@@ -30,13 +30,6 @@
 .kmh-workspace-overlay .kmh-row-date{font-size:11px;font-weight:650;cursor:help;font-variant-numeric:tabular-nums}
 .kmh-workspace-overlay time.kmh-row-date{white-space:nowrap}
 /* Timecodes for osu! editor jump, with an independent copy affordance. */
-.kmh-workspace-overlay .kmh-timestamp-block{margin:8px 0 4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 9px;border:1px solid hsl(var(--hsl-b3,200,10%,25%));border-radius:5px;background:hsl(var(--hsl-b5,200,10%,15%))}
-.kmh-workspace-overlay .kmh-timestamp-label{color:hsl(var(--hsl-f1,200,10%,65%));font-size:9px;letter-spacing:.04em;font-weight:850;white-space:nowrap;margin-right:2px}
-.kmh-workspace-overlay .kmh-timestamp-chip{border-radius:4px;border:1px solid hsl(var(--hsl-b2,200,10%,30%));background:hsl(var(--hsl-b3,200,10%,25%));display:inline-flex;align-items:center;gap:7px;padding:5px 7px;color:hsl(var(--hsl-h1,200,100%,70%))!important;text-decoration:none;font:700 11px Inter,monospace;transition:background .12s,border-color .12s}
-.kmh-workspace-overlay .kmh-timestamp-chip i{font-size:9px;opacity:.83}
-.kmh-workspace-overlay .kmh-timestamp-chip:hover{background:hsl(var(--hsl-b2,200,10%,30%));border-color:hsl(var(--hsl-h2,200,50%,45%))}
-.kmh-workspace-overlay .kmh-timestamp-copy{background:transparent;color:hsl(var(--hsl-h1,200,100%,70%));padding:5px 7px;border:0;border-radius:4px;margin-left:auto;font-size:11px;font-weight:700;cursor:pointer}
-.kmh-workspace-overlay .kmh-timestamp-copy:hover{background:hsl(var(--hsl-b3,200,10%,25%))}
 #mod-helper-settings-modal .kmh-auth-settings{border-left:3px solid hsl(var(--hsl-h2,200,50%,45%))}
 #mod-helper-settings-modal .kmh-auth-settings h4 i{margin-right:6px;color:hsl(var(--hsl-h1,200,100%,70%))}
 @media(max-width:760px){.kmh-workspace-overlay .kmh-account-strip.kmh-needs-auth{flex-wrap:wrap;padding:14px}.kmh-workspace-overlay .kmh-account-strip.kmh-needs-auth [data-connect]{width:100%}}

@@ -1,0 +1,104 @@
+.kmh-review-workspace .kmh-review-workspace-gallery-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.kmh-review-workspace .kmh-review-workspace-previews {
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  max-height: 18rem;
+  overflow: auto;
+  padding: 2px 3px 3px;
+}
+
+.kmh-review-workspace .kmh-review-workspace-overflow {
+  align-self: center;
+}
+
+.kmh-review-workspace .kmh-review-evidence-card {
+  align-items: flex-start;
+  max-width: none;
+  padding: 6px;
+}
+
+.kmh-review-evidence-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.kmh-review-evidence-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kmh-review-evidence-header .kmh-review-workspace-caption {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  font-size: 11px;
+}
+
+.kmh-review-evidence-header :is(button, .kmh-review-workspace-state) {
+  flex: 0 0 auto;
+}
+
+.kmh-review-evidence-header .kmh-review-workspace-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.kmh-review-evidence-header .kmh-review-workspace-mini {
+  min-height: 26px;
+  padding: 4px 8px;
+}
+
+.kmh-review-evidence-header .kmh-review-workspace-remove {
+  position: static;
+  min-width: 26px;
+  min-height: 26px;
+}
+
+.kmh-review-evidence-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  margin: 3px 0 2px;
+}
+
+.kmh-review-evidence-field {
+  display: grid;
+  flex: 1 1 118px;
+  gap: 3px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.kmh-review-evidence-field:last-child {
+  flex: 0 1 107px;
+}
+
+.kmh-review-evidence-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid hsl(var(--hsl-b2, 200, 16%, 44%));
+  border-radius: 4px;
+  padding: 4px 6px;
+  background: hsl(var(--hsl-b6, 200, 13%, 16%));
+  color: inherit;
+  font: inherit;
+}
+
+.kmh-review-evidence-field input::placeholder {
+  color: hsl(var(--hsl-c1, 200, 25%, 72%));
+  opacity: .85;
+}
+
+.kmh-review-evidence-field input[aria-invalid="true"] {
+  border-color: #ffb4b4;
+}

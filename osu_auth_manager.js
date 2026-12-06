@@ -7,7 +7,7 @@
 // WORKER PROXY MODEL: this extension no longer holds a client_secret at
 // all. The confidential half of the token exchange (POST /oauth/token
 // with client_id + client_secret) happens in a separate Cloudflare Worker
-// (see osu_proxy_worker.js) that this file calls instead of osu.ppy.sh
+// (deployed separately; its source is not included here) that this file calls instead of osu.ppy.sh
 // directly. PUBLIC_CLIENT_ID below is safe to hardcode — client_id is not
 // confidential; it's already visible in the browser's address bar during
 // the consent step. TRADE-OFF: every user of this extension now has their
@@ -44,22 +44,32 @@ const WORKER_PROXY_URL = 'https://osu-proxy.ameliar-online.workers.dev/';
     // ---- small storage helpers -------------------------------------------------
 
     function getStoredToken() {
-        return new Promise((resolve) => {
+        return new Promise((resolve, reject) => {
             chrome.storage.local.get([TOKEN_STORAGE_KEY], (result) => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                    return;
+                }
                 resolve(result[TOKEN_STORAGE_KEY] || null);
             });
         });
     }
 
     function saveToken(tokenData) {
-        return new Promise((resolve) => {
-            chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: tokenData }, resolve);
+        return new Promise((resolve, reject) => {
+            chrome.storage.local.set({ [TOKEN_STORAGE_KEY]: tokenData }, () => {
+                if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+                else resolve();
+            });
         });
     }
 
     function clearToken() {
-        return new Promise((resolve) => {
-            chrome.storage.local.remove([TOKEN_STORAGE_KEY], resolve);
+        return new Promise((resolve, reject) => {
+            chrome.storage.local.remove([TOKEN_STORAGE_KEY], () => {
+                if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+                else resolve();
+            });
         });
     }
 
@@ -240,7 +250,7 @@ const WORKER_PROXY_URL = 'https://osu-proxy.ameliar-online.workers.dev/';
         return refreshed.accessToken;
     }
 
-    /** Quick status check for settings UI — never throws. */
+    /** Quick status check; storage failures reach the settings error state. */
     async function getAuthStatus() {
         const existing = await getStoredToken();
         if (!existing) return { connected: false };

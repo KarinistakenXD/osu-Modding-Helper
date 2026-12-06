@@ -3,14 +3,15 @@
   'use strict';
   const KEY='kmhOnboardingCompletedV147';
   const steps=[
-    {selector:'.kmh-osu-direct-btn, .kmh111-dl-toggle, .custom-download-btn',title:'Downloads',body:'Download the beatmapset, open it with osu!direct, or select + for alternate downloads and metadata exports.'},
-    {selector:'.kmh111-inspect-entry, .custom-metadata-block',title:'Metadata',body:'Copy Source and Tags directly. Genre and Language can be copied together when available. Inspect for additional beatmapset details.'},
-    {selector:'.beatmap-discussion-new__toolbar',title:'Discussion editor',body:'Keep osu!web’s own formatting buttons. Modding Helper adds Markdown highlighting, link previews, and quick access to other tools.'},
-    {selector:'[data-kmh-browse-files], .beatmap-discussion-new__message-area',title:'Image uploads',body:'Browse, paste, or drop files into a normal discussion. Posting is disabled until uploads finish. Choose a host in Settings.'},
-    {selector:'.kmh-review-workspace-toggle, [data-kmh-open-preview]',title:'Previews and Reviews',body:'Inspect linked images and websites in discussions. In Reviews, expand Image uploads to prepare Markdown for copying into the native editor.'},
-    {selector:'[data-kmh-open-rc]',title:'Ranking Criteria',body:'Open the relevant RC topics alongside the beatmap page. Check the official wiki for current rules.'},
-    {selector:'[data-kmh-open-finder]',title:'Recent Discussions',body:'Find your posts, replies, and resolution updates. Modding Activity includes kudosu and public event history when your account is connected.'},
-    {selector:'[data-kmh-open-settings]',title:'Settings',body:'Manage tools, account access, and upload providers. Replay this introduction from Settings or the extension popup.'}
+    {selector:'.kmh111-dl-toggle, .custom-download-btn',title:'Downloads',body:'Select + for mirrors, cover art and metadata.'},
+    {selector:'.kmh111-inspect-entry, .custom-metadata-block',title:'Metadata',body:'Copy Source and Tags, or open the inspector for more beatmap details.'},
+    {selector:'.beatmap-discussion-new__toolbar',title:'Discussion editor',body:'Turn on Markdown highlighting to see formatting as you type. Links and images can be previewed before posting.'},
+    {selector:'[data-kmh-browse-files], .beatmap-discussion-new__message-area',title:'Uploads',body:'Paste or drop a file, or select Browse files. Wait for the upload to finish before posting.'},
+    {selector:'.kmh-review-workspace-toggle, [data-kmh-open-preview]',title:'Review attachments',body:'Open Review attachments, upload an image, then paste its Markdown into your draft.'},
+    {selector:'[data-kmh-open-rc]',title:'Ranking Criteria',body:'Open the relevant rules beside the beatmap. The osu! wiki has the latest version.'},
+    {selector:'[data-kmh-open-finder]',title:'Recent Activity',body:'Connect osu! to find your modposts, replies and resolved threads. Modding history shows kudosu and public events.'},
+    {selector:'[data-kmh-open-settings]',title:'Settings',body:'Change how discussions look, choose an upload host or show this tour again.'},
+    {selector:'.kmh-toolkit-launch',title:'Beatmap Preview',body:'Open Beatmap preview from the beatmap’s Info or Discussion page. Watch the map play, switch difficulties, or jump to a timestamp.'}
   ];
   let state=null,hasChecked=false;
   function position(){
@@ -60,7 +61,7 @@
     if(!force && !/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname))return;
     const shades=Array.from({length:4},()=>{const n=document.createElement('div');n.className='kmh-tour-shade';document.body.append(n);return n;});
     const outline=document.createElement('div');outline.className='kmh-tour-outline';document.body.append(outline);
-    const bubble=document.createElement('section');bubble.className='kmh-tour-bubble';bubble.setAttribute('role','dialog');bubble.setAttribute('aria-modal','true');bubble.setAttribute('aria-label','Modding Helper introduction');
+    const bubble=document.createElement('section');bubble.className='kmh-tour-bubble';bubble.setAttribute('role','dialog');bubble.setAttribute('aria-modal','true');bubble.setAttribute('aria-label','Modding and mapping tools tour');
     bubble.innerHTML='<span class="kmh-tour-index"></span><h2></h2><p class="kmh-tour-desc"></p><p class="kmh-tour-location" aria-live="polite"></p><div class="kmh-tour-nav"><button type="button" class="kmh-tour-skip">Skip tour</button><button type="button" class="kmh-tour-prev">← Back</button><button type="button" class="kmh-tour-next">Next →</button></div>';
     document.body.append(bubble);
     state={index:0,shades,outline,bubble,scrolled:false,previous:document.activeElement,keydown:e=>{if(e.key==='Escape'){e.preventDefault();stop(true);}if(e.key==='ArrowRight'){e.preventDefault();next();}if(e.key==='ArrowLeft'){e.preventDefault();previous();}}};
