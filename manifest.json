@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "osu! Modding & Mapping extension",
-  "version": "1.1.4",
+  "version": "1.1.4.1",
+  "version_name": "1.1.4.1a",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtA6TD364nKPEonrHRZ3onkfLWj+P9QhaxkzNrTTprvpLSr2S0x/l5bK+0yfq8zzGW+WEfnwuYyBB2doSEZepPzol4/2y4uHPgPzKqyO2//2ddUifaA7FLaKPFCDg8NHiQLris/VGf1csYfwzqLmcYKn6r9WTkmFBSINEV7xtZPhoi8/9qpTBMPIYQdRMzqZyJPB/VOPtfg1F1NvTmkAgGEKGCWC0WR2+jBkkFaq1zSyrsYexxuzWrStjzZKjQvtmux1u/fn7/jnkVzQ7LqrWFGkwcMfj+R1uwCUGA9KDBtrJkT7oUtE0h6IRHQkcPLR9E/ENbn0B3IV3jsUtT7JEoQIDAQAB",
   "action": {
     "default_title": "osu! Modding & Mapping extension",
@@ -28,7 +29,9 @@
     "https://osu-proxy.ameliar-online.workers.dev/*",
     "https://catbox.moe/*",
     "https://litterbox.catbox.moe/*",
-    "https://api.imgbb.com/*"
+    "https://api.imgbb.com/*",
+    "https://openrouter.ai/*",
+    "https://generativelanguage.googleapis.com/*"
   ],
   "background": {
     "service_worker": "external_web_handler.js",
@@ -39,6 +42,8 @@
       "upload_providers.js",
       "vendor/rosu-pp.js",
       "beatmap_performance.js",
+      "translation_config.js",
+      "translation_worker.js",
       "external_web_handler.js"
     ]
   },
@@ -73,11 +78,11 @@
         "kmh-v112.css",
         "kmh-ui-feedback.css",
         "discussion_appearance.css",
-        "saved_threads.css",
-        "mod_snippets.css",
+        "thread_detail.css",
         "review_evidence.css",
         "nearby_search.css",
-        "beatmap_toolkit.css"
+        "beatmap_toolkit.css",
+        "post_translation.css"
       ],
       "js": [
         "discussion_stuff/kmh111_popovers.js",
@@ -89,7 +94,6 @@
         "discussion_stuff/discussion_appearance.js",
         "upload_preferences.js",
         "runtime_read.js",
-        "discussion_stuff/saved_threads.js",
         "discussion_stuff/beatmap_file.js",
         "vendor/replayviewer.js",
         "discussion_stuff/editor_transport.js",
@@ -97,7 +101,8 @@
         "discussion_stuff/beatmap_player.js",
         "discussion_stuff/preview_window.js",
         "discussion_stuff/beatmap_toolkit.js",
-        "discussion_stuff/mod_snippets.js",
+        "translation_config.js",
+        "discussion_stuff/post_translation.js",
         "discussion_stuff/settings_dialog.js",
         "discussion_stuff/toolbar_injector.js",
         "upload_limits.js",

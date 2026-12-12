@@ -65,7 +65,6 @@
       return button;
     };
     utility.append(
-      smallButton('fa-sticky-note', 'Saved modpost text', event => window.KmhModSnippets?.open(event.currentTarget), 'Saved text'),
       smallButton('fa-book', 'Ranking Criteria', () => window.KmhOpenRC?.()),
       smallButton('fa-cog', 'Extension settings', () => window.KmhOpenSettings?.())
     );

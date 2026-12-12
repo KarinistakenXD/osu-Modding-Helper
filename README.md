@@ -15,6 +15,8 @@
 
 **v1.1.4** adds Beatmap Preview on Info and Discussion pages, along with new tools for rechecking modposts and reviews. [Download the extension](https://github.com/KarinistakenXD/osu-Modding-Helper/releases/download/v1.1.4/ModdingHelper-v1.1.4.zip) · [See what changed](CHANGELOG.md)
 
+**v1.1.4.1a alpha** adds post translation and interface polish. [Download the alpha ZIP](https://github.com/KarinistakenXD/osu-Modding-Helper/releases/download/v1.1.4.1a/ModdingHelper-v1.1.4.1a.zip)
+
 ## About
 
 I made **osu! Modding & Mapping extension** to make the small, repetitive parts of modding on osu!web easier. It adds shortcuts and useful information to beatmap pages, so you don't have to keep switching tabs just to check the Ranking Criteria, copy metadata, or look back through your discussions.
@@ -27,7 +29,7 @@ The extension works alongside osu!web's existing editors. Most page tools don't 
 - **Editor tools.** Scrub the timeline, change snap or mania scroll speed, and box-select notes to copy timestamps or object references. Use Standard, Taiko, Catch or Mania snap guides, object timelines and density graphs to inspect a section.
 - **Playback and skins.** Preview available audio, background, video and supported storyboard layers. Change music and effects separately, try mods or slow playback, and choose Default, Karin’s Discussion Skin or a local custom `.osk`. The estimated score and PP are for reference.
 - **Ranking Criteria.** Open the osu!wiki guide beside the discussion. The viewer suggests a difficulty level and shows possible issues when a supported technical check finds one.
-- **Recent Activity and saved threads.** Find your modposts and replies, keep threads for a recheck, and reuse common modpost text.
+- **Recent Activity.** Find your modposts, replies, and modding history.
 - **Discussion and Review tools.** Preview formatting, open linked images in a lightbox, add optional discussion tints, and upload images for discussions or Reviews.
 - **Metadata and downloads.** Copy or export beatmap metadata, and open mirrors or cover art from the download tools.
 - **Settings and tour.** Set viewer sound and display preferences, configure uploads, and find the Beatmap Preview introduction under Show tour.
@@ -101,6 +103,15 @@ The extension is available as a ZIP for manual installation.
 5. Open or refresh an osu! beatmapset page.
 
 If you have an older copy installed separately, disable it first to avoid duplicate controls. Chromium-based browsers are the main target; support elsewhere may vary.
+
+## Translate osu! posts (v1.1.4.1a preview)
+
+1. Open **Extension settings → Translation**. If you are on a forum or Info page, open settings from the browser extension menu or use **Translate → Open settings** on a post.
+2. For **OpenRouter**, sign in, create a key in [API Keys](https://openrouter.ai/settings/keys), then check [Credits](https://openrouter.ai/settings/credits). For **Google Gemini (direct)**, create a key for a project in [Google AI Studio](https://aistudio.google.com/apikey), then check the project’s Gemini API quota or billing.
+3. Choose the matching provider, enter a target language, paste the key, and select **Save changes**. Users of the standalone osu! Post Translator need to enter their key again in this extension.
+4. Select **Translate** at the end of a post’s actions. You can highlight a passage first. Select **Show original** to restore the post.
+
+The selected provider receives the visible prose you request. Links, clickable timestamps, code, and buttons stay interactive. Keys are saved separately for each provider in local extension storage. To clear a key, choose its provider, select **Remove this provider’s saved key**, and save.
 
 ## A few things to know
 

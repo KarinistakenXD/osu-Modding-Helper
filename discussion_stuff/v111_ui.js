@@ -12,7 +12,7 @@
   const rows=$('dl','kmh111-inspector-grid');const items=[['Artist (romanised)',m.artist?.romanised],['Artist (original)',m.artist?.original],['Title (romanised)',m.title?.romanised],['Title (original)',m.title?.original],['Source',m.source],['Genre',m.genre||'Not available'],['Language',m.language||'Not available'],['Tags (unaltered)',m.tags_raw]];
   for(const [key,val] of items){const dt=$('dt',null,key),dd=$('dd',null,val||'—');rows.append(dt,dd);}modal.append(rows);
   const foot=$('footer','kmh111-inspector-actions');const copy=$('button',null,'Copy everything'),json=$('button',null,'Download JSON');[copy,json].forEach(x=>x.type='button');copy.onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(m,null,2));copy.textContent='Copied!';}catch{copy.textContent='Clipboard unavailable';}};json.onclick=()=>window.Kmh111Download?.exportMetadata?.(set,'json');foot.append(copy,json);modal.append(foot);shade.append(modal);document.body.append(shade);
-  const dismiss=()=>{document.removeEventListener('keydown',key);shade.remove();};const key=e=>{if(e.key==='Escape')dismiss();};shade.addEventListener('click',e=>{if(e.target===shade)dismiss();});close.onclick=dismiss;document.addEventListener('keydown',key);close.focus();
+  const dismiss=()=>{document.removeEventListener('keydown',key);window.KmhMotion.dismiss(shade,shade.firstElementChild);};const key=e=>{if(e.key==='Escape')dismiss();};shade.addEventListener('click',e=>{if(e.target===shade)dismiss();});close.onclick=dismiss;document.addEventListener('keydown',key);close.focus();
  }
  // The metadata column is osu!web's second beatmapset-info box. Its native
  // pencil lives in a separate, absolutely-positioned edit-button action. Keep

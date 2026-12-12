@@ -52,19 +52,22 @@
   function stop(markComplete){
     if(!state)return;const s=state;state=null;
     window.removeEventListener('resize',position);window.removeEventListener('scroll',position,true);document.removeEventListener('keydown',s.keydown,true);
-    s.shades.forEach(n=>n.remove());s.outline.remove();s.bubble.remove();
+    if (markComplete) window.KmhMotion.dismiss(s.layer,s.bubble);
+    else s.layer.remove();
     if(markComplete)chrome.storage.local.set({[KEY]:true});
     s.previous?.focus?.();
   }
   function start(force=false){
     if(state)return;
     if(!force && !/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname))return;
-    const shades=Array.from({length:4},()=>{const n=document.createElement('div');n.className='kmh-tour-shade';document.body.append(n);return n;});
-    const outline=document.createElement('div');outline.className='kmh-tour-outline';document.body.append(outline);
+    const layer=document.createElement('div');
+    layer.setAttribute('data-turbo-temporary','');
+    const shades=Array.from({length:4},()=>{const n=document.createElement('div');n.className='kmh-tour-shade';layer.append(n);return n;});
+    const outline=document.createElement('div');outline.className='kmh-tour-outline';layer.append(outline);
     const bubble=document.createElement('section');bubble.className='kmh-tour-bubble';bubble.setAttribute('role','dialog');bubble.setAttribute('aria-modal','true');bubble.setAttribute('aria-label','Modding and mapping tools tour');
     bubble.innerHTML='<span class="kmh-tour-index"></span><h2></h2><p class="kmh-tour-desc"></p><p class="kmh-tour-location" aria-live="polite"></p><div class="kmh-tour-nav"><button type="button" class="kmh-tour-skip">Skip tour</button><button type="button" class="kmh-tour-prev">← Back</button><button type="button" class="kmh-tour-next">Next →</button></div>';
-    document.body.append(bubble);
-    state={index:0,shades,outline,bubble,scrolled:false,previous:document.activeElement,keydown:e=>{if(e.key==='Escape'){e.preventDefault();stop(true);}if(e.key==='ArrowRight'){e.preventDefault();next();}if(e.key==='ArrowLeft'){e.preventDefault();previous();}}};
+    layer.append(bubble);document.body.append(layer);
+    state={index:0,layer,shades,outline,bubble,scrolled:false,previous:document.activeElement,keydown:e=>{if(e.key==='Escape'){e.preventDefault();stop(true);}if(e.key==='ArrowRight'){e.preventDefault();next();}if(e.key==='ArrowLeft'){e.preventDefault();previous();}}};
     bubble.querySelector('.kmh-tour-skip').addEventListener('click',()=>stop(true));
     bubble.querySelector('.kmh-tour-prev').addEventListener('click',previous);
     bubble.querySelector('.kmh-tour-next').addEventListener('click',next);

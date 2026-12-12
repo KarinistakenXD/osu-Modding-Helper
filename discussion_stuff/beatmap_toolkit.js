@@ -54,7 +54,7 @@
     }
 
     function timeLabel(ms) {
-        return (ms < 0 ? '−' : '') + window.KmhSavedThreads.timestamp(Math.round(Math.abs(ms)));
+        return (ms < 0 ? '−' : '') + window.KmhWorkspace.formatTimestamp(Math.round(Math.abs(ms)));
     }
 
     function button(text, action, cls) {
@@ -548,6 +548,9 @@
                 mapButtons.append(pick);
                 if (focusDifficulty === String(id)) pick.focus({ preventScroll: true });
             }
+            for (const group of [modeButtons, mapButtons]) {
+                window.KmhMotion.highlight(group, group.querySelector('[aria-pressed="true"]'));
+            }
         }
 
         function loadLocal(chart) {
@@ -633,6 +636,8 @@
         localFile.addEventListener('change', () => {
             const file = localFile.files[0];
             if (!file) return;
+            // A pending page reconcile must not override a file picked after navigation.
+            nativeDifficulty = selectedDifficulty();
             pendingPattern = null;
             localFile.value = '';
             lookupId.value = '';

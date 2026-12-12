@@ -99,7 +99,7 @@ function injectToolbar() {
         // Remove earlier header controls if the extension is hot-reloaded.
         box.querySelectorAll('.page-title .kmh-discussion-shortcuts').forEach(node => node.remove());
         let actions = nativeToolbar.querySelector(':scope > .kmh-editor-actions');
-        if (actions && actions.querySelector('[data-kmh-open-settings]') && actions.querySelector('[data-kmh-toggle-markdown]') && actions.querySelector('[data-kmh-open-snippets]')) {
+        if (actions && actions.querySelector('[data-kmh-open-settings]') && actions.querySelector('[data-kmh-toggle-markdown]')) {
             actions.querySelector('[data-kmh-open-finder]').hidden = !isModHelperFeatureEnabled('modWorkspace');
             actions.querySelector('[data-kmh-open-rc]').hidden = !isModHelperFeatureEnabled('rcBook');
             const browse = actions.querySelector('[data-kmh-browse-files]');if (browse) browse.hidden = !isModHelperFeatureEnabled('imageUploader');
@@ -139,10 +139,6 @@ function injectToolbar() {
         const book = makeButton('Ranking Criteria','fa-book',b=>{window.KmhOpenRC?.(b);window.KmhSyncQuickToggles?.();},'rc');
         const md = makeButton('Highlight Markdown in editor','fa-highlighter',b=>{const textarea=b.closest('.beatmap-discussion-new')?.querySelector('.beatmap-discussion-new__message textarea');if(textarea)window.KmhMarkdownOverlay?.toggle?.(textarea);},'markdown');
         md.setAttribute('data-kmh-toggle-markdown','');md._kmhField=box.querySelector('.beatmap-discussion-new__message textarea');
-        const snippets = makeButton('Saved modpost text', 'fa-sticky-note', button => {
-            window.KmhModSnippets?.open(button, box.querySelector('.beatmap-discussion-new__message textarea'));
-        }, 'snippets', 'Saved text');
-        snippets.setAttribute('aria-haspopup', 'dialog');
         const settings = makeButton('Extension settings','fa-cog',b=>window.KmhOpenSettings(b),'settings','Settings');
         settings.classList.add('btn-osu-big','kmh-editor-action-large');
         const browse = makeButton('Browse files to upload', 'fa-plus', () => {
@@ -165,7 +161,7 @@ function injectToolbar() {
         finder.hidden = !isModHelperFeatureEnabled('modWorkspace');
         book.hidden = !isModHelperFeatureEnabled('rcBook');
         browse.hidden = !isModHelperFeatureEnabled('imageUploader');
-        actions.append(finder,book,md,snippets,browse,settings);
+        actions.append(finder,book,md,browse,settings);
         nativeToolbar.append(actions);
         window.KmhMarkdownOverlay?.reconcile?.();
         window.KmhLinkPreview?.reconcile?.(box);

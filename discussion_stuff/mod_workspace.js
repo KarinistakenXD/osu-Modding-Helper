@@ -10,16 +10,16 @@
     const categories = new Set(['problem', 'suggestion', 'hype', 'praise', 'mapper_note']);
     let searchQuery = '', sortMode = 'updated', loadTarget = 50, dateFrom = '', dateTo = ''; 
     const discussionRoute = () => /^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname);
-    function closeWorkspace() { if (!overlay || overlay.hidden) return; closeThread(false); overlay.hidden = true; document.body.style.overflow = overlay.kmhPreviousOverflow || ''; returnFocus?.focus(); window.KmhSyncQuickToggles?.(); }
+    function closeWorkspace() { if (!overlay || overlay.hidden) return; closeThread(false); overlay.hidden = overlay.inert = true; document.body.style.overflow = overlay.kmhPreviousOverflow || ''; returnFocus?.focus(); window.KmhSyncQuickToggles?.(); }
     function openWorkspace(id, opener) {
         if (!isModHelperFeatureEnabled('modWorkspace')) return false;
         ensurePanel();
         if (!overlay?.isConnected) return false;
         closeThread(false);
-        view = id === 'saved' || id === 'activity' || id === 'mine' ? id : id === 'staff' ? 'activity' : 'mine';
+        view = id === 'activity' || id === 'staff' ? 'activity' : 'mine';
         returnFocus = opener;
         if (overlay.hidden) overlay.kmhPreviousOverflow = document.body.style.overflow;
-        overlay.hidden = false;
+        overlay.hidden = overlay.inert = false;
         document.body.style.overflow = 'hidden';
         loadView(false);
         panel.querySelector('[data-close]').focus();
@@ -453,7 +453,6 @@
         if (!detail || detail.hidden) return;
         detail.hidden = true;
         detail.replaceChildren();
-        delete detail.dataset.discussionId;
         threadOpener?.setAttribute('aria-expanded', 'false');
         panel.classList.remove('kmh-thread-detail-open');
         const list = panel.querySelector('.kmh-workspace-scroll');
@@ -461,70 +460,35 @@
         if (restoreFocus) (threadOpener?.isConnected ? threadOpener : panel.querySelector('[data-view="' + view + '"]'))?.focus({ preventScroll: true });
         threadOpener = null;
     }
-    function bookmarkButton(entry) {
-        const label = window.KmhSavedThreads.get(entry.id) ? 'Saved' : 'Save for recheck';
-        const control = button(label, () => window.KmhSavedThreads.open(entry), 'kmh-outline-button kmh-workspace-bookmark');
-        control.dataset.kmhBookmarkId = String(entry.id);
-        return control;
+    function formatTimestamp(value) {
+        if (value == null || !Number.isSafeInteger(Number(value)) || Number(value) < 0) return '';
+        const ms = Number(value);
+        return [Math.floor(ms / 60000), Math.floor(ms / 1000) % 60, ms % 1000]
+            .map((part, index) => String(part).padStart(index === 2 ? 3 : 2, '0')).join(':');
     }
-    function drawSavedThreads() {
-        const results = panel.querySelector('[data-results]');
-        const saved = (window.KmhSavedThreads?.list() || []).sort((a, b) => b.savedAt - a.savedAt);
-        panel.querySelector('[data-counts]').replaceChildren();
-        panel.querySelector('[data-coverage]').textContent = saved.length ? saved.length + (saved.length === 1 ? ' saved thread' : ' saved threads') : '';
-        results.replaceChildren();
-        if (!saved.length) {
-            results.append(el('p', 'Use Save for recheck on a discussion to keep its link and a private note.', 'kmh-empty-state'));
-            return;
-        }
-        const groups = new Map();
-        for (const entry of saved) {
-            if (!groups.has(entry.setId)) {
-                const group = el('div', null, 'kmh-saved-group');
-                groups.set(entry.setId, group);
-                results.append(group);
-            }
-            groups.get(entry.setId).append(renderDiscussionCard({
-                id: entry.id,
-                beatmapset_id: entry.setId,
-                beatmapset: { title: entry.map },
-                message_type: entry.type,
-                resolved: entry.resolved,
-            }, entry));
-        }
-    }
-    function showThread(discussion, opener, savedEntry) {
+    function showThread(discussion, opener) {
         const detail = panel.querySelector('#kmh-thread-detail');
         const set = discussion?.beatmapset || discussion?.beatmap?.beatmapset || {};
-        const entry = savedEntry || window.KmhSavedThreads?.fromDiscussion(discussion, linkFor(discussion), set);
-        const id = Number(savedEntry?.id || discussion.id);
-        detail.dataset.discussionId = String(id);
+        const id = Number(discussion.id);
         if (detail.hidden) listScrollTop = panel.querySelector('.kmh-workspace-scroll').scrollTop;
         threadOpener?.setAttribute('aria-expanded', 'false');
         threadOpener = opener;
         opener.setAttribute('aria-expanded', 'true');
         const back = button('Back to list', () => closeThread(), 'kmh-outline-button');
-        const heading = el('h4', entry?.map || set.title || 'Discussion');
+        const heading = el('h4', [set.artist, set.title].filter(Boolean).join(' – ') || 'Discussion');
         const controls = el('div', null, 'kmh-thread-controls');
         const link = el('a', 'Open discussion');
-        link.href = entry?.url || linkFor(discussion);
+        link.href = linkFor(discussion);
         controls.append(back, link);
-        if (entry) controls.append(bookmarkButton(entry));
         const original = el('div', null, 'kmh-thread-original');
-        if (entry) {
-            const context = [entry.difficulty, window.KmhSavedThreads.timestamp(entry.timestamp)].filter(Boolean).join(' · ');
-            if (context) original.append(el('p', context, 'kmh-bookmark-note'));
-        }
-        nativeMessage(original, savedEntry?.excerpt || (discussion ? messageOf(discussion) : ''), 1400);
-        const note = entry && window.KmhSavedThreads.get(entry.id)?.note;
-        const noteLine = el('p', note ? 'Private note: ' + note : '', 'kmh-bookmark-note');
-        noteLine.dataset.savedNote = '';
-        noteLine.hidden = !note;
-        original.append(noteLine);
+        const difficulty = discussion.beatmap || set.beatmaps?.find(map => Number(map.id) === Number(discussion.beatmap_id));
+        const context = [
+            difficulty?.version || (discussion.beatmap_id ? 'Difficulty #' + discussion.beatmap_id : 'All difficulties'),
+            formatTimestamp(discussion.timestamp)
+        ].filter(Boolean).join(' · ');
+        original.append(el('p', context, 'kmh-thread-context'));
+        nativeMessage(original, messageOf(discussion), 1400);
         const replies = el('div', null, 'kmh-native-thread');
-        const refresh = button('Check for updates', () => { threadCache.delete(id); void loadReplies(); }, 'kmh-outline-button');
-        refresh.hidden = !savedEntry || !profile;
-        controls.append(refresh);
         detail.replaceChildren(heading, controls, original, el('h5', 'Replies and updates'), replies);
         detail.hidden = false;
         detail.scrollTop = 0;
@@ -536,20 +500,18 @@
                 replies.replaceChildren(el('p', 'Connect osu! to load replies here, or open the discussion.'));
                 return;
             }
-            refresh.disabled = true;
             replies.replaceChildren(el('p', 'Loading replies…', 'kmh-native-loading'));
             try {
-                const data = await threadSnapshot(id, savedEntry ? savedEntry.savedAt : currentActivityTime(discussion));
+                const data = await threadSnapshot(id, currentActivityTime(discussion));
                 if (!replies.isConnected) return;
                 const users = new Map((Array.isArray(data?.users) ? data.users : []).map(user => [Number(user.id), user]));
                 const posts = (Array.isArray(data?.posts) ? data.posts : []).filter(post =>
                     postIsSystem(post) ? Boolean(systemPostLabel(post, users)) :
-                        discussion ? postIsReply(post, discussion) : post.type === 'reply');
+                        postIsReply(post, discussion));
                 posts.sort((a, b) => dateStamp(a.created_at) - dateStamp(b.created_at));
                 replies.replaceChildren();
                 if (!posts.length) replies.append(el('p', 'No replies in the posts loaded.', 'kmh-native-loading'));
                 for (const post of posts) {
-                    const recent = savedEntry && dateStamp(post.created_at) > savedEntry.savedAt;
                     if (postIsSystem(post)) {
                         const system = el('div', systemPostLabel(post, users), 'kmh-native-system-event');
                         if (dateStamp(post.created_at)) {
@@ -557,7 +519,6 @@
                             time.dateTime = post.created_at;
                             system.append(time);
                         }
-                        if (recent) system.append(el('small', 'Since you saved this'));
                         replies.append(system);
                         continue;
                     }
@@ -573,16 +534,13 @@
                         time.dateTime = post.created_at;
                         body.append(time);
                     }
-                    if (recent) body.append(el('small', ' · Since you saved this'));
                     reply.append(nativeAuthorCard(users.get(Number(post.user_id)), post.user_id, set.user_id), body);
                     replies.append(reply);
                 }
                 if (data?.cursor_string) replies.append(el('small', 'Showing the latest 50 posts. Open the discussion for older replies.'));
-                if (discussion) await markSeen(discussion);
+                await markSeen(discussion);
             } catch (error) {
                 if (replies.isConnected) replies.textContent = 'Couldn’t load replies. Open the discussion or try again.';
-            } finally {
-                refresh.disabled = false;
             }
         }
         void loadReplies();
@@ -663,16 +621,16 @@
             results.append(renderDiscussionCard(d));
         }
     }
-    function renderDiscussionCard(d, saved = null) {
+    function renderDiscussionCard(d) {
         const row = el('article', null, 'kmh-mod-row kmh-mod-post-card kmh-native-discussion');
         row.dataset.kmhDiscussionId = String(d.id);
         const set = d.beatmapset || d.beatmap?.beatmapset || {};
-        const href = saved?.url || linkFor(d);
-        const updated = !saved && currentActivityTime(d);
-        const fresh = !saved && activityKind(d);
+        const href = linkFor(d);
+        const updated = currentActivityTime(d);
+        const fresh = activityKind(d);
         const accent = typeStyles[d.message_type] || {label:'Discussion',icon:'fas fa-comment',color:'var(--kmh-secondary)'};
         row.style.setProperty('--kmh-discussion-accent', accent.color);
-        const canResolve = saved ? typeof saved.resolved === 'boolean' : d.message_type === 'problem' || d.message_type === 'suggestion';
+        const canResolve = d.message_type === 'problem' || d.message_type === 'suggestion';
         row.classList.add(canResolve ? (d.resolved ? 'kmh-thread-resolved' : 'kmh-thread-open') : 'kmh-thread-info');
         const rail=el('div',null,'kmh-native-event-rail');
         const eventIcon=icon(accent.icon);eventIcon.title=accent.label;eventIcon.setAttribute('aria-label',accent.label);rail.append(eventIcon);
@@ -692,7 +650,7 @@
             image.onerror=()=>{image.remove();mapCover.classList.add('is-empty');};mapCover.append(image);}else mapCover.classList.add('is-empty');
         const type=el('span',null,'kmh-type-pill');type.append(icon(accent.icon),document.createTextNode(accent.label));
         head.append(mapCover,type,mapLink);
-        if(canResolve){const label = saved ? (d.resolved ? 'Saved as resolved' : 'Saved as open') : (d.resolved ? 'Resolved' : 'Open');
+        if(canResolve){const label = d.resolved ? 'Resolved' : 'Open';
             const status=el('span',label,`kmh-status-pill ${d.resolved?'is-resolved':'is-open'}`);head.append(status);}
         if(fresh)head.append(el('span',fresh,'kmh-unread-badge'));
         const date=updated||d.created_at;
@@ -701,30 +659,19 @@
             time.dateTime=date;time.title=new Date(date).toLocaleString();head.append(time);
         }
         const mode=d.beatmap?.mode || set.beatmaps?.find(b=>Number(b.id)===Number(d.beatmap_id))?.mode;
-        if(saved?.difficulty || d.beatmap_id){const diff=el('span',null,'kmh-native-map-diff');
+        if(d.beatmap_id){const diff=el('span',null,'kmh-native-map-diff');
             if(mode && ['osu','taiko','fruits','mania'].includes(mode)) diff.append(icon(`fal fa-extra-mode-${mode}`));
-            diff.append(document.createTextNode(saved?.difficulty || d.beatmap?.version || 'Difficulty #' + d.beatmap_id));head.append(diff);
+            diff.append(document.createTextNode(d.beatmap?.version || 'Difficulty #' + d.beatmap_id));head.append(diff);
         }
         const main=el('div',null,'kmh-native-main');
         const article=el('div',null,'kmh-native-article');
-        if (saved) {
-            const timestamp = window.KmhSavedThreads.timestamp(saved.timestamp);
-            if (timestamp) article.append(el('p', timestamp, 'kmh-bookmark-note'));
-            nativeMessage(article,saved.excerpt,230);
-            if (saved.note) {
-                const note = el('div', null, 'kmh-bookmark-note');
-                note.append(el('strong', 'Private note'), el('p', saved.note));
-                article.append(note);
-            }
-        } else {
-            const user=d.author || d.user || d.starting_post?.user || null;
-            const authorId=Number(d.starting_post?.user_id || d.user_id || user?.id || 0);
-            main.append(nativeAuthorCard(user,authorId,set.user_id));
-            nativeMessage(article,messageOf(d));
-            const imageThumb=postAttachmentGallery(messageOf(d));
-            if(imageThumb){imageThumb.classList.add('kmh-native-image-attachments');article.append(imageThumb);}
-            const external=nativeExternalPreviews(messageOf(d));if(external)article.append(external);
-        }
+        const user=d.author || d.user || d.starting_post?.user || null;
+        const authorId=Number(d.starting_post?.user_id || d.user_id || user?.id || 0);
+        main.append(nativeAuthorCard(user,authorId,set.user_id));
+        nativeMessage(article,messageOf(d));
+        const imageThumb=postAttachmentGallery(messageOf(d));
+        if(imageThumb){imageThumb.classList.add('kmh-native-image-attachments');article.append(imageThumb);}
+        const external=nativeExternalPreviews(messageOf(d));if(external)article.append(external);
         const when=d.starting_post?.created_at || d.created_at;
         const postMeta=el('div',null,'kmh-native-post-meta');
         if(when && dateStamp(when)){
@@ -738,30 +685,22 @@
         article.append(postMeta);
         main.append(article);
         const footer=el('div',null,'kmh-mod-actions kmh-native-post-footer');
-        const repliesButton=button(saved ? 'View thread' : 'View replies',
-            ()=>showThread(saved ? null : d,repliesButton,saved),'kmh-outline-button kmh-native-view-replies');
+        const repliesButton=button('View replies',
+            ()=>showThread(d,repliesButton),'kmh-outline-button kmh-native-view-replies');
         repliesButton.setAttribute('aria-controls','kmh-thread-detail');
         repliesButton.setAttribute('aria-expanded','false');
-        const entry = saved || window.KmhSavedThreads?.fromDiscussion(d, href, set);
-        if (entry) footer.append(bookmarkButton(entry));
         body.append(head,main);
         row.append(rail,body);
-        if (saved) {
-            const link = el('a', 'Open discussion', 'kmh-native-secondary-action');
-            link.href = href;
-            footer.append(link);
-        } else {
-            const readButton=button(fresh?'Mark read':'Mark unread',async()=>{
-                if(activityKind(d))await markSeen(d);else await markUnread(d);
-                drawRows(discussions);
-            },'kmh-native-secondary-action kmh-mark-read-action');
-            readButton.dataset.action=fresh?'read':'unread';
-            readButton.title=fresh?'Acknowledge this update':'Flag for follow-up';
-            footer.append(readButton);
-            const threadSummary=el('div',null,'kmh-thread-summary');threadSummary.hidden=true;
-            body.append(threadSummary);
-            wireVisibleThread(row,d,threadSummary);
-        }
+        const readButton=button(fresh?'Mark read':'Mark unread',async()=>{
+            if(activityKind(d))await markSeen(d);else await markUnread(d);
+            drawRows(discussions);
+        },'kmh-native-secondary-action kmh-mark-read-action');
+        readButton.dataset.action=fresh?'read':'unread';
+        readButton.title=fresh?'Acknowledge this update':'Flag for follow-up';
+        footer.append(readButton);
+        const threadSummary=el('div',null,'kmh-thread-summary');threadSummary.hidden=true;
+        body.append(threadSummary);
+        wireVisibleThread(row,d,threadSummary);
         footer.append(repliesButton);
         body.append(footer);
         return row;
@@ -1153,19 +1092,15 @@
         if (!panel) return;
         const turn=++generation, results=panel.querySelector('[data-results]'), load=panel.querySelector('[data-more]');
         panel.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
-        panel.querySelector('[data-results-label]').textContent = view === 'saved' ? 'Saved for recheck' : view === 'activity' ? 'Modding activity' : 'Your modposts';
+        const sidebar = panel.querySelector('.kmh-workspace-sidebar');
+        window.KmhMotion.highlight(sidebar, sidebar.querySelector('[aria-pressed="true"]'));
+        panel.querySelector('[data-results-label]').textContent = view === 'activity' ? 'Modding activity' : 'Your modposts';
         load.hidden=true;
         const showDiscussions = view === 'mine';
         panel.querySelector('.kmh-workspace-controls').hidden = !showDiscussions;
         panel.querySelector('[data-categories]').hidden = !showDiscussions;
         panel.querySelector('.kmh-mark-all-read').hidden = !showDiscussions;
         panel.querySelector('.kmh-review-checkpoint').hidden=true;
-        if (view === 'saved') {
-            threadObserver?.disconnect();
-            threadObserver = null;
-            drawSavedThreads();
-            return;
-        }
         if (!profile) {
             discussions = [];
             cursor = null;
@@ -1233,7 +1168,7 @@
         const accountStrip=el('div',null,'kmh-account-strip');const account=el('div');account.dataset.account='';
         const connectButton=button('Connect osu! account ↗',connect,'kmh-primary-button');connectButton.dataset.connect='';accountStrip.append(account,connectButton);
         const layout=el('div',null,'kmh-workspace-layout');const sidebar=el('nav',null,'kmh-workspace-sidebar');sidebar.setAttribute('aria-label','Workspace views');
-        for(const [id,label,icon] of [['mine','Discussions','fas fa-comments'],['saved','Saved','fas fa-bookmark'],['activity','Modding history','fas fa-history']]) {
+        for(const [id,label,icon] of [['mine','Discussions','fas fa-comments'],['activity','Modding history','fas fa-history']]) {
             const tab=button(label,()=>{closeThread(false);view=id;searchQuery=''; const field=panel.querySelector('[data-search]');if(field)field.value='';loadView(false);},'kmh-nav-tab');
             tab.dataset.view=id;const graphic=el('i',null,icon);graphic.setAttribute('aria-hidden','true');tab.prepend(graphic);
             if(id==='mine'){const unread=el('span','', 'kmh-nav-unread');unread.dataset.unreadTab='';unread.hidden=true;tab.append(unread);}
@@ -1241,7 +1176,7 @@
         }
         const main=el('div',null,'kmh-workspace-main');
         const mainHead=el('div',null,'kmh-list-header');const viewName=el('h3','Your modposts','kmh-workspace-section-title');viewName.dataset.resultsLabel='';mainHead.append(viewName);
-        const refresh=button('Refresh',()=>view === 'saved' || profile ? loadView(false) : refreshAccount(),'kmh-outline-button kmh-refresh-action');
+        const refresh=button('Refresh',()=>profile ? loadView(false) : refreshAccount(),'kmh-outline-button kmh-refresh-action');
         const markAll=button('Mark loaded as read',markAllRead,'kmh-outline-button kmh-mark-all-read kmh-positive-action');
         markAll.title='Read status stays in this browser';
         const headActions=el('div',null,'kmh-list-header-actions');headActions.append(markAll,refresh);mainHead.append(headActions);
@@ -1333,7 +1268,7 @@
         context = next;
     }
     document.addEventListener('keydown', event => {
-        if (!overlay || overlay.hidden || event.defaultPrevented || event.target.closest?.('.kmh-bookmark-dialog,.kmh-preview-lightbox')) return;
+        if (!overlay || overlay.hidden || event.defaultPrevented || event.target.closest?.('.kmh-preview-lightbox')) return;
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (threadOpener) closeThread(); else closeWorkspace(); }
         if (event.key === 'Tab') {
             const focusable = [...panel.querySelectorAll('button,a[href],select,input,summary')].filter(n => !n.disabled && n.getClientRects().length);
@@ -1343,24 +1278,10 @@
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }
     });
-    window.KmhWorkspace = { scan, parseTimestamp, matchRelated, loadView, open:openWorkspace, close:closeWorkspace, checkActivity };
+    window.KmhWorkspace = { scan, parseTimestamp, formatTimestamp, matchRelated, loadView, open:openWorkspace, close:closeWorkspace, checkActivity };
     window.addEventListener('mod-helper-osu-auth-changed', () => { if (panel) refreshAccount(); });
     chrome.storage?.onChanged?.addListener?.((changes,area)=>{if(area==='local'&&changes.osuAuthToken&&panel)refreshAccount();});
     window.addEventListener('mod-helper-settings-changed', scan);
-    window.addEventListener('kmh-saved-threads-changed', () => {
-        if (!panel || overlay?.hidden) return;
-        if (view === 'saved') drawSavedThreads();
-        for (const control of panel.querySelectorAll('[data-kmh-bookmark-id]')) {
-            control.textContent = window.KmhSavedThreads.get(control.dataset.kmhBookmarkId) ? 'Saved' : 'Save for recheck';
-        }
-        const detail = panel.querySelector('#kmh-thread-detail');
-        const note = detail.querySelector('[data-saved-note]');
-        if (note) {
-            const value = window.KmhSavedThreads.get(detail.dataset.discussionId)?.note;
-            note.textContent = value ? 'Private note: ' + value : '';
-            note.hidden = !value;
-        }
-    });
     scan();
 })();
 

@@ -1,10 +1,12 @@
 /* Compact provider settings. Inherits existing osu!web-inspired modal colors. */
 #mod-helper-settings-modal .kmh-host-settings .kmh-host-select,
-#mod-helper-settings-modal .kmh-host-settings input[type=password] {
+#mod-helper-settings-modal .kmh-host-settings .kmh-secret-input,
+#mod-helper-settings-modal #kmh-translation-language {
  display:block;width:100%;max-width:100%;min-width:0;margin:3px 0 11px;
  padding:10px 12px;border-radius:5px;border:1px solid var(--kmh-line);
  color:var(--kmh-white);background:var(--kmh-recess);font:inherit;font-size:12px;
 }
+#mod-helper-settings-modal .kmh-secret-input { -webkit-text-security: disc; }
 #mod-helper-settings-modal .kmh-host-settings label {display:block;margin:10px 0 5px;font-weight:600;color:var(--kmh-white);}
 #mod-helper-settings-modal .kmh-host-settings .kmh-host-credentials {display:block;min-width:0;}
 #mod-helper-settings-modal .kmh-host-settings .kmh-host-note {display:block;line-height:1.6;color:var(--kmh-secondary);margin:10px 0;}

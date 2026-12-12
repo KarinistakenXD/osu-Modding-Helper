@@ -32,7 +32,7 @@
     box-shadow: 0 8px 28px #0006;
     transform: translateY(10px) scale(.98);
     visibility: hidden;
-    transition: transform .2s ease, visibility .2s;
+    transition: transform var(--kmh-motion-time, .2s) ease, visibility var(--kmh-motion-time, .2s);
     container: preview / inline-size;
     color: hsl(var(--hsl-c1, 200 25% 95%));
     background: var(--toolkit-card);

@@ -12,17 +12,20 @@
         const topEdge = () => Math.max(innerWidth <= 660 ? 58 : 68,
             Math.min(innerHeight - 56, document.querySelector('.nav2')?.getBoundingClientRect().bottom || 0));
         function limits() {
-            const available=Math.max(40,innerHeight-topEdge()-8);
+            const top = panel.hasAttribute('data-maximized') ? topEdge() : 8;
+            const available=Math.max(40,innerHeight-top-8);
             panel.style.maxHeight=available+'px';
             panel.style.minHeight=(panel.hasAttribute('data-minimized')?0:Math.min(240,available))+'px';
         }
         function place(box) {
             limits();
-            const top = topEdge(), width = Math.min(Math.max(300, box.width), innerWidth - 16);
-            const height = Math.min(Math.max(240, box.height), innerHeight - top - 8);
+            const width = Math.min(Math.max(300, box.width), innerWidth - 16);
+            const height = Math.min(Math.max(240, box.height), innerHeight - 16);
+            // Keep the drag handle and some of the viewer available when parked below the page.
+            const visibleHeight = Math.min(height, header.offsetHeight + 72);
             Object.assign(panel.style, {width:width+'px',height:height+'px',
                 left:Math.max(8,Math.min(box.left,innerWidth-width-8))+'px',
-                top:Math.max(top,Math.min(box.top,innerHeight-height-8))+'px'});
+                top:Math.max(8,Math.min(box.top,innerHeight-visibleHeight-8))+'px'});
         }
         function fit() {
             if(!panel.isConnected || !panel.hasAttribute('data-open'))return;
@@ -30,7 +33,7 @@
             if (panel.hasAttribute('data-minimized')) {
                 const box = rect();
                 panel.style.left = Math.max(8,Math.min(box.left,innerWidth-box.width-8))+'px';
-                panel.style.top = Math.max(topEdge(),Math.min(box.top,innerHeight-box.height-8))+'px';
+                panel.style.top = Math.max(8,Math.min(box.top,innerHeight-box.height-8))+'px';
             } else if (panel.hasAttribute('data-maximized')) {
                 Object.assign(panel.style,{left:'8px',top:topEdge()+'px',width:(innerWidth-16)+'px',height:(innerHeight-topEdge()-8)+'px'});
             } else place(rect());
@@ -82,10 +85,10 @@
             const dx=event.clientX-pointer.x, dy=event.clientY-pointer.y, box=pointer.box;
             if (panel.hasAttribute('data-minimized')) {
                 panel.style.left=Math.max(8,Math.min(box.left+dx,innerWidth-panel.offsetWidth-8))+'px';
-                panel.style.top=Math.max(topEdge(),Math.min(box.top+dy,innerHeight-panel.offsetHeight-8))+'px';
+                panel.style.top=Math.max(8,Math.min(box.top+dy,innerHeight-panel.offsetHeight-8))+'px';
             } else place(pointer.resizing ? resized(box,dx,dy) : {...box,left:box.left+dx,top:box.top+dy});
         }
-        const resized=(box,dx,dy)=>({...box,width:Math.min(box.width+dx,innerWidth-box.left-8),height:Math.min(box.height+dy,innerHeight-box.top-8)});
+        const resized=(box,dx,dy)=>({...box,width:Math.min(box.width+dx,innerWidth-box.left-8),height:box.height+dy});
         const stop = () => { pointer=null; };
         for (const target of [header,resize]) {
             target.addEventListener('pointerdown',event=>begin(event,target===resize));

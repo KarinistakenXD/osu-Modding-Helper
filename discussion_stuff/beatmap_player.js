@@ -698,6 +698,7 @@
             const oldMods=modControls.map(pressed);
             playbackRate = Number(rate.dataset.rate);
             for (const option of rates) option.setAttribute('aria-pressed', String(option === rate));
+            globalThis.KmhMotion?.highlight(rate.parentElement, rate);
             syncSpeedMods();
             const removeSpeed=playbackRate!==1 && speeds.some(pressed);
             if(removeSpeed)for(const mod of speeds)mod.setAttribute('aria-pressed','false');
@@ -719,6 +720,7 @@
             if(session)session.renderer.options.userRate=playbackRate;
             syncSpeedMods();
             for (const option of rates) option.setAttribute('aria-pressed', String(Number(option.dataset.rate) === playbackRate));
+            globalThis.KmhMotion?.highlight(rate.parentElement, rates.find(option => Number(option.dataset.rate) === playbackRate));
             paint();
         }
         for (const rate of rates) rate.addEventListener('click', () => changeRate(rate));

@@ -120,15 +120,64 @@
         return refresh;
     }
 
+    function bindTranslationSettings(modal) {
+        const { providers, defaults, maxLanguage } = window.KmhTranslation;
+        const provider = modal.querySelector('#kmh-translation-provider');
+        const language = modal.querySelector('#kmh-translation-language');
+        const key = modal.querySelector('#kmh-translation-key');
+        const clear = modal.querySelector('#kmh-translation-clear');
+        if (!CSS.supports('-webkit-text-security', 'disc')) {
+            for (const input of modal.querySelectorAll('.kmh-secret-input')) input.type = 'password';
+        }
+        const saved = {};
+        const edits = {};
+        const refresh = () => {
+            const id = provider.value;
+            key.value = edits[id] || '';
+            key.placeholder = saved[id] ? 'Key saved. Enter a new key to replace it.' : 'Paste an API key';
+            clear.checked = edits[id] === '';
+            clear.disabled = !saved[id];
+        };
+        provider.addEventListener('change', refresh);
+        key.addEventListener('input', () => {
+            if (key.value.trim()) edits[provider.value] = key.value.trim();
+            else delete edits[provider.value];
+            clear.checked = false;
+        });
+        clear.addEventListener('change', () => {
+            if (clear.checked) edits[provider.value] = '';
+            else delete edits[provider.value];
+            refresh();
+        });
+        const ready = chrome.storage.local.get({
+            ...defaults, ...Object.fromEntries(Object.values(providers).map(item => [item.key, ''])),
+        }).then(values => {
+            const id = values.kmhTranslateProvider;
+            provider.value = Object.hasOwn(providers, id) ? id : defaults.kmhTranslateProvider;
+            language.value = values.kmhTranslateLanguage;
+            for (const [name, item] of Object.entries(providers)) saved[name] = Boolean(values[item.key]);
+            refresh();
+            return true;
+        }, () => false);
+        return { ready, values: () => ({
+            kmhTranslateProvider: provider.value,
+            kmhTranslateLanguage: language.value.trim().slice(0, maxLanguage) || defaults.kmhTranslateLanguage,
+            ...Object.fromEntries(Object.entries(edits).map(([id, value]) => [providers[id].key, value])),
+        }) };
+    }
+
     function settingsMarkup() {
         const sections={
             general:{name:'Tools',icon:'fa-sliders-h',features:[
-                ['modWorkspace','Recent Activity','Find your modposts, replies, saved discussions, and modding history.'],
+                ['modWorkspace','Recent Activity','Find your modposts, replies, and modding history.'],
                 ['rcBook','Ranking Criteria','Open the rules next to the beatmap.'],
                 ['discussionDownload','Download options','Add mirrors, cover art and metadata exports.'],
                 ['headerMetadata','Metadata inspector','Copy or export beatmap metadata.']
             ]},
             viewer:{name:'Beatmap Viewer',icon:'fa-play-circle',features:[]},
+            translation:{name:'Translation',icon:'fa-language',features:[
+                ['postTranslation','Translate posts','Show Translate on descriptions, comments, forum posts and modposts.']
+            ]},
             appearance:{name:'Appearance',title:'Discussion appearance',icon:'fa-palette'},
             integrations:{name:'Account & uploads',icon:'fa-plug',features:[
                 ['imageUploader','Attachment uploads','Paste, drop or browse for files in the editor.']
@@ -163,7 +212,7 @@
             </nav><div class="kmh-settings-content">
               ${Object.entries(sections).map(([id,s])=>`<section data-settings-section="${id}" class="kmh-settings-section"><h3 class="kmh-settings-section-heading">${s.title || s.name}</h3>
               ${id==='appearance'?`
-              <div class="kmh-feature-list">${rows([['discussionAppearance','Style discussions']])}</div>
+              <div class="kmh-feature-list">${rows([['discussionAppearance','Style discussions'],['reduceMotion','Reduce motion','Skip the extension’s slides and fades. Your system setting is also respected.']])}</div>
               <div class="kmh-appearance-intensity">
                 <label for="kmh-appearance-intensity">Post style</label>
                 <select id="kmh-appearance-intensity" class="kmh-host-select" aria-describedby="kmh-appearance-intensity-help">
@@ -181,6 +230,25 @@
                 <label>Effects <input type="range" min="0" max="100" data-preview-volume="previewEffectsVolume" aria-label="Preview effects volume"><output></output></label>
               </fieldset>`:''}
               ${id==='general'?`<button type="button" id="kmh-replay-tour" class="btn-osu-big kmh-settings-secondary kmh-replay-tour">Show tour</button>`:''}
+              ${id==='translation'?`<div class="kmh-settings-integration kmh-host-settings">
+                <p>Translate sends the visible prose or your selected passage to your chosen AI provider. Your key is saved in local extension storage and used to connect to that provider.</p>
+                <div class="kmh-translation-fields">
+                  <label>AI provider <select id="kmh-translation-provider" class="kmh-host-select">
+                    <option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini (direct)</option>
+                  </select></label>
+                  <label>Translate to <input type="text" id="kmh-translation-language" maxlength="72" placeholder="English" autocomplete="off"></label>
+                  <label>API key <input type="text" class="kmh-secret-input" id="kmh-translation-key" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+                  <label><input type="checkbox" id="kmh-translation-clear"> Remove this provider’s saved key</label>
+                </div>
+                <details class="kmh-tutorial"><summary>Get an API key and translate your first post</summary>
+                  <ol>
+                    <li>For <strong>OpenRouter</strong>, sign in, open <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">API Keys</a>, then create and copy a key. Check <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener noreferrer">Credits</a> for the selected model.</li>
+                    <li>For <strong>Google Gemini</strong>, sign in to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">AI Studio → API keys</a>, create a key in a Google project, and check its Gemini API quota or billing.</li>
+                    <li>Select the matching provider above, enter a target language, paste the key, and select <strong>Save changes</strong>.</li>
+                    <li>Select <strong>Translate</strong> on a post, or highlight a passage first. Select <strong>Show original</strong> to restore the wording.</li>
+                  </ol>
+                </details>
+              </div>`:''}
               ${id==='integrations'?`<div class="kmh-settings-integration kmh-auth-settings"><h4>osu! account</h4>
               <div class="kmh-settings-account" id="kmh-settings-account" hidden></div>
               <p id="kmh-connect-hint">Connect to see your modposts and replies.</p><p class="kmh-trust-note">Login uses a third-party Cloudflare Worker. Connect only if you trust the proxy.</p>
@@ -199,9 +267,9 @@
                 <option value="litterbox">Litterbox (temporary)</option>
               </select>
               <div class="kmh-host-credentials">
-                <label for="modal-sul-key">s-ul.eu API key</label><input type="password" id="modal-sul-key" data-upload-setting="sulApiKey" autocomplete="off">
-                <label for="modal-catbox-key">Catbox userhash (optional)</label><input type="password" id="modal-catbox-key" data-upload-setting="catboxUserhash" autocomplete="off">
-                <label for="modal-imgbb-key">ImgBB API key</label><input type="password" id="modal-imgbb-key" data-upload-setting="imgbbApiKey" autocomplete="off">
+                <label for="modal-sul-key">s-ul.eu API key</label><input type="text" class="kmh-secret-input" id="modal-sul-key" data-upload-setting="sulApiKey" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <label for="modal-catbox-key">Catbox userhash (optional)</label><input type="text" class="kmh-secret-input" id="modal-catbox-key" data-upload-setting="catboxUserhash" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <label for="modal-imgbb-key">ImgBB API key</label><input type="text" class="kmh-secret-input" id="modal-imgbb-key" data-upload-setting="imgbbApiKey" autocomplete="off" autocapitalize="off" spellcheck="false">
                 <label for="modal-litterbox-expiry">Litterbox expiry</label><select id="modal-litterbox-expiry" class="kmh-host-select" data-upload-setting="uploadLitterboxExpiry"><option value="1h">1 hour</option><option value="12h">12 hours</option><option value="24h">24 hours</option><option value="72h">72 hours</option></select>
               </div>
               <small class="kmh-host-note">Files must be 48 MB or smaller. Use a permanent host for screenshots you want to keep in a modpost.</small>
@@ -217,11 +285,12 @@
     function toggleModHelperSettings(opener, section) {
         window.KmhWorkspace?.close?.();
         const old = document.getElementById('mod-helper-settings-modal');
-        if (old) {
+        if (old && !old.hasAttribute('data-kmh-closing')) {
             if(section)old.querySelector(`[data-settings-tab="${section}"]`)?.click();
             else old.querySelector('.kmh-settings-close').click();
             return;
         }
+        old?.remove();
         const modal = document.createElement('div');
         modal.id = 'mod-helper-settings-modal';
         modal.className = 'kmh-overlay kmh-settings-redesign';
@@ -254,7 +323,12 @@
         syncAppearance();
         const replay = modal.querySelector('#kmh-replay-tour');
         if(replay) replay.addEventListener('click',()=>{modal.querySelector('.kmh-settings-close').click();window.KmhTour?.start?.();});
-        const close=()=>{window.removeEventListener('mod-helper-osu-auth-changed',onProfileChange);document.removeEventListener('keydown',handleKey);modal.remove();opener?.focus?.();};
+        const close = () => {
+            window.removeEventListener('mod-helper-osu-auth-changed', onProfileChange);
+            document.removeEventListener('keydown', handleKey);
+            window.KmhMotion.dismiss(modal, modal.querySelector('.kmh-modal'));
+            opener?.focus?.();
+        };
         modal.querySelector('.kmh-settings-close').onclick=close;
         modal.querySelector('.kmh-settings-cancel').onclick=close;
         modal.addEventListener('click',event=>{if(event.target===modal)close();});
@@ -276,6 +350,7 @@
             });
             modal.querySelectorAll('[data-settings-section]').forEach(section=>section.hidden=section.dataset.settingsSection!==id);
             modal.querySelector('.kmh-settings-content').scrollTop=0;
+            window.KmhMotion.highlight(modal.querySelector('.kmh-settings-nav'), modal.querySelector('[aria-current="page"]'));
         };
         modal.querySelectorAll('[data-settings-tab]').forEach(button=>button.onclick=()=>setSection(button.dataset.settingsTab));
         setSection(section || 'general');
@@ -285,14 +360,17 @@
 
         const save = modal.querySelector('#modal-settings-save');
         const status = modal.querySelector('#modal-settings-status');
-        KmhUploadPreferences.load(modal, loaded => {
-            save.disabled = !loaded;
-            if (!loaded) status.textContent = 'Couldn’t load settings. Reopen this window to try again.';
+        const translation = bindTranslationSettings(modal);
+        KmhUploadPreferences.load(modal, async loaded => {
+            const ready = await translation.ready && loaded;
+            save.disabled = !ready;
+            if (!ready) status.textContent = 'Couldn’t load settings. Reopen this window to try again.';
         });
         save.onclick=()=>{
             save.disabled=true;
             const values={
                 ...KmhUploadPreferences.values(modal),
+                ...translation.values(),
                 discussionAppearanceIntensity:intensity.value
             };
             modal.querySelectorAll('[data-feature]').forEach(input=>{
@@ -314,6 +392,9 @@
     // A fallback path from the extension action popup when the native page rerenders.
     chrome.runtime.onMessage.addListener((request, _sender, respond) => {
         if(!['openPageSettings','openPageWorkspace','openPageTour'].includes(request?.action)) return false;
+        if(request.action === 'openPageSettings' && window.KmhTranslation.kinds(location.pathname).length) {
+            toggleModHelperSettings(null, 'general');respond({success:true});return false;
+        }
         if(!/^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname)) {
             respond({error:'Open a beatmap discussion on osu! first.'});return false;
         }

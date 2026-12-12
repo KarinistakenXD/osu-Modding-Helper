@@ -1,0 +1,31 @@
+.kmh-workspace-content {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+.kmh-thread-detail {
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 12px;
+    background: var(--kmh-card);
+    border: 1px solid var(--kmh-line);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}
+.kmh-thread-detail :is(h4,h5) { margin: 0 0 8px; color: var(--kmh-white); font-size: 14px; }
+.kmh-thread-detail h5 { margin-top: 14px; }
+.kmh-thread-detail .kmh-native-thread { margin: 0; }
+.kmh-thread-original { margin-top: 12px; }
+.kmh-thread-context { margin-top: 8px; color: var(--kmh-secondary); }
+.kmh-thread-controls a { color: #a3dcfa; text-decoration: underline; text-underline-offset: 2px; }
+.kmh-thread-controls a:focus-visible { outline: 2px solid #86d3f5; outline-offset: 2px; }
+@media (min-width: 1050px) {
+    .kmh-thread-detail-open .kmh-workspace-content { grid-template-columns: minmax(0, 1fr) minmax(270px, .9fr); gap: 12px; }
+}
+@media (max-width: 1049px) {
+    .kmh-thread-detail-open :is(.kmh-workspace-scroll,.kmh-list-header) { display: none; }
+}

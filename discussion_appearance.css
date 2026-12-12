@@ -1,15 +1,102 @@
 /* Soft Tint for native discussion cards and published post content. */
+:root[data-kmh-reduce-motion] { --kmh-motion-time: 0s; }
 [data-kmh-moving-stripe] { position: relative; }
-[data-kmh-moving-stripe]::after { content: ''; position: absolute; pointer-events: none; bottom: 0; left: 0; height: 3px; width: var(--kmh-tab-width); transform: translateX(var(--kmh-tab-x)); border-radius: 2px; background: hsl(var(--hsl-h1, 200 80% 70%)); transition: transform .18s ease-out, width .18s ease-out; }
+[data-kmh-moving-stripe]::after { content: ''; position: absolute; pointer-events: none; bottom: 0; left: 0; height: 3px; width: var(--kmh-tab-width); transform: translateX(var(--kmh-tab-x)); border-radius: 2px; background: hsl(var(--hsl-h1, 200 80% 70%)); transition: transform var(--kmh-motion-time, .18s) ease-out, width var(--kmh-motion-time, .18s) ease-out; }
 [data-kmh-moving-stripe] .page-mode-link__stripe { opacity: 0; }
-@keyframes kmh-image-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+.header-nav-v4--list[data-kmh-moving-stripe] .header-nav-v4__link::before { visibility: hidden; }
+.header-nav-v4--list[data-kmh-moving-stripe]::after { bottom: -2px; height: 5px; border-radius: 999px; }
+[data-kmh-sliding-nav] { position: relative; isolation: isolate; }
+[data-kmh-sliding-nav]::before {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    width: var(--kmh-nav-width);
+    height: var(--kmh-nav-height);
+    translate: var(--kmh-nav-x) var(--kmh-nav-y);
+    border-radius: 6px;
+    background: hsl(var(--hsl-h1, 200 80% 70%) / .1);
+    box-shadow: inset 0 0 0 1px hsl(var(--hsl-h1, 200 80% 70%) / .7);
+    transition: translate var(--kmh-motion-time, .22s) cubic-bezier(.2,.7,.25,1), width var(--kmh-motion-time, .22s) ease-out, height var(--kmh-motion-time, .22s) ease-out;
+}
+.kmh-beatmap-toolkit :is(.kmh-map-diffs,.kmh-map-modes)[data-kmh-sliding-nav] > button[aria-pressed="true"] { border-color: transparent; }
+.kmh-beatmap-toolkit .kmh-map-modes[data-kmh-sliding-nav] > button[aria-pressed="true"] { background: #ffffff0d; }
+@keyframes kmh-dialog-in {
+    from { opacity: 0; translate: 0 8px; scale: .97; }
+    72% { scale: 1.004; }
+    to { opacity: 1; translate: none; scale: none; }
+}
 @keyframes kmh-guide-in { from { opacity: 0; transform: translateX(32px); } to { opacity: 1; transform: translateX(0); } }
-.kmh-preview-lightbox[open] img { animation: kmh-image-in .18s ease-out; }
-#custom-rc-panel { animation: kmh-guide-in .2s ease-out; }
+@keyframes kmh-reply-in {
+    from { opacity: 0; translate: 0 -8px; }
+    to { opacity: 1; translate: none; }
+}
+@keyframes kmh-reply-reveal {
+    from { opacity: 0; clip-path: inset(0 0 100% 0); }
+    to { opacity: 1; clip-path: inset(0); }
+}
+@keyframes kmh-reply-expand {
+    from { block-size: 0; }
+    to { block-size: auto; }
+}
+[data-kmh-closing] { pointer-events: none !important; }
+#custom-rc-panel { animation: kmh-guide-in var(--kmh-motion-time, .2s) ease-out; }
 .kmh-settings-tab,.kmh-category-toggle,.kmh-map-modes button,.kmh-map-diffs button { transition: background-color .14s ease-out, color .14s ease-out, border-color .14s ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+    .kmh-preview-lightbox[open] img,
+    #mod-helper-settings-modal > .kmh-modal,
+    .kmh-workspace-overlay:not([hidden]) > .kmh-mod-workspace,
+    .kmh-attachment-gallery-backdrop > .kmh-attachment-gallery,
+    .kmh111-modal-backdrop > .kmh111-inspector,
+    .modal:is(.in,.show) > .modal-dialog,
+    .js-react-modal > *,
+    dialog[open]:not(.kmh-preview-lightbox),
+    .kmh-tour-bubble { animation: kmh-dialog-in var(--kmh-motion-time, .23s) cubic-bezier(.18,.75,.24,1); }
+    .kmh-workspace-overlay {
+        transition: opacity var(--kmh-motion-time, .165s) ease-in, display var(--kmh-motion-time, .165s) allow-discrete;
+    }
+    .kmh-workspace-overlay[hidden] { opacity: 0; pointer-events: none; }
+    .kmh-workspace-overlay[hidden] > .kmh-mod-workspace {
+        scale: .975;
+        transition: scale var(--kmh-motion-time, .165s) ease-in;
+    }
+    dialog:not([open], .kmh-preview-lightbox) {
+        opacity: 0;
+        scale: .975;
+        pointer-events: none;
+        transition-property: opacity, scale, display, overlay;
+        transition-duration: var(--kmh-motion-time, .165s);
+        transition-timing-function: ease-in;
+        transition-behavior: allow-discrete;
+    }
+    :root:not([data-kmh-reduce-motion]) .beatmap-discussion-post--new-reply:not(.beatmap-discussion-post--new-reply-placeholder) {
+        animation: kmh-reply-reveal .26s cubic-bezier(.2,.7,.25,1);
+    }
+    @supports (interpolate-size: allow-keywords) {
+        :root:not([data-kmh-reduce-motion]) .beatmap-discussion-post--new-reply:not(.beatmap-discussion-post--new-reply-placeholder) {
+            interpolate-size: allow-keywords;
+            animation-name: kmh-reply-reveal, kmh-reply-expand;
+        }
+    }
+    .kmh-thread-detail:not([hidden]),
+    .kmh-review-workspace-body:not([hidden]) {
+        animation: kmh-reply-in var(--kmh-motion-time, .26s) cubic-bezier(.2,.7,.25,1);
+    }
+    :root:not([data-kmh-reduce-motion]) :is(.beatmap-discussions,.kmh-modal,.kmh-mod-workspace) :is(button,a.beatmap-discussion-post__action):not(:disabled,[aria-disabled="true"]) {
+        transition-property: background-color, color, border-color, translate, scale;
+        transition-duration: .13s;
+        transition-timing-function: ease-out;
+    }
+    :root:not([data-kmh-reduce-motion]) :is(.beatmap-discussions,.kmh-modal,.kmh-mod-workspace) :is(button,a.beatmap-discussion-post__action):not(:disabled,[aria-disabled="true"]):active {
+        translate: 0 2px;
+        scale: .97;
+        transition-duration: .06s;
+    }
+}
 @media (prefers-reduced-motion: reduce) {
-    [data-kmh-moving-stripe]::after,.kmh-settings-tab,.kmh-category-toggle,.kmh-map-modes button,.kmh-map-diffs button { transition: none; }
-    .kmh-preview-lightbox[open] img,#custom-rc-panel { animation: none; }
+    [data-kmh-moving-stripe]::after,[data-kmh-sliding-nav]::before,.kmh-settings-tab,.kmh-category-toggle,.kmh-map-modes button,.kmh-map-diffs button { transition: none; }
+    #custom-rc-panel { animation: none; }
 }
 [data-kmh-discussion-appearance] {
   --kmh-card-depth: 0 3px 12px rgb(0 0 0 / .17);

@@ -167,12 +167,16 @@
     const img=make('img');img.src=source.href;img.alt=item.label || '';img.referrerPolicy='no-referrer';
     const caption=make('div','kmh-preview-lightbox-caption');caption.setAttribute('role','status');
     img.addEventListener('error',()=>{img.hidden=true;caption.textContent='Couldn’t load this image. Try Open original.';},{once:true});
-    const dismiss=()=>backdrop.close();
+    const dismiss=(immediate=false)=>{
+      if(immediate)backdrop.close();
+      else window.KmhMotion.dismiss(backdrop,img.hidden?backdrop:img,()=>backdrop.close());
+    };
+    backdrop.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
     backdrop.addEventListener('close',()=>{
       backdrop.remove();overlays.delete(dismiss);
       focusBack?.focus?.({preventScroll:true});
     },{once:true});
-    close.onclick=dismiss;backdrop.addEventListener('click',e=>{if(e.target===backdrop)dismiss();});
+    close.onclick=()=>dismiss();backdrop.addEventListener('click',e=>{if(e.target===backdrop)dismiss();});
     actions.append(original,close);
     backdrop.append(actions,img,caption);document.body.append(backdrop);overlays.add(dismiss);backdrop.showModal();close.focus();
   }
@@ -262,9 +266,11 @@
     const label=make('strong');
     const close=make('button','kmh-attachment-gallery-close','×');close.type='button';close.setAttribute('aria-label','Close attachment gallery');
     const grid=make('div','kmh-attachment-gallery-grid');
-    const dismiss=()=>{
+    const dismiss=(immediate=false)=>{
       document.removeEventListener('keydown',onKey);
-      backdrop.remove();overlays.delete(dismiss);
+      if(immediate===true) backdrop.remove();
+      else window.KmhMotion.dismiss(backdrop,panel);
+      overlays.delete(dismiss);
       if(state?.galleryRefresh===refresh)state.galleryRefresh=null;
       (opener?.isConnected?opener:state?.field)?.focus?.();
     };
@@ -343,7 +349,7 @@
       }
     }
   }
-  function disposeAll(){for(const dismiss of [...overlays])dismiss();for(const state of [...states])dispose(state);}
+  function disposeAll(){for(const dismiss of [...overlays])dismiss(true);for(const state of [...states])dispose(state);}
   function create(field,host,compact){
     host.querySelectorAll('.kmh-link-context, .kmh-reply-preview-btn').forEach(n=>n.remove());
     let state=byHost.get(host)||byField.get(field);

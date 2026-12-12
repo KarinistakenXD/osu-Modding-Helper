@@ -2,6 +2,8 @@ const MOD_HELPER_DEFAULT_SETTINGS = {
     previewMusicVolume: 70,
     previewEffectsVolume: 38,
     previewHumanAuto: false,
+    postTranslation: true,
+    reduceMotion: false,
     rcBook: true,
     imageUploader: true,
     discussionDownload: true,

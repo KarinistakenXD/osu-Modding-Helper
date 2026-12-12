@@ -582,6 +582,18 @@ with sync_playwright() as p, TemporaryDirectory(prefix='kmh-toolkit-') as profil
         resized=dialog.bounding_box()
         assert abs(resized['x']-anchored['x'])<1 and abs(resized['y']-anchored['y'])<1,'Resize moved the opposite corner'
         dialog.get_by_role('button',name='Reset preview position',exact=True).click()
+        move=dialog.get_by_role('button',name='Move or resize preview',exact=True)
+        original=dialog.bounding_box()
+        for edge in (3, 957):
+            handle=move.bounding_box()
+            x=handle['x']+handle['width']/2
+            page.mouse.move(x,handle['y']+handle['height']/2)
+            page.mouse.down();page.mouse.move(x,edge,steps=8);page.mouse.up()
+            moved=dialog.bounding_box()
+            assert abs(moved['height']-original['height'])<1, 'Moving the viewer resized it'
+            assert moved['y'] < 20 if edge == 3 else moved['y'] > 750, moved
+            assert move.bounding_box()['y']+move.bounding_box()['height'] < 960, 'Move handle left the viewport'
+        dialog.get_by_role('button',name='Reset preview position',exact=True).click()
         dialog.get_by_label('Timestamp').fill('00:02:000');dialog.get_by_role('button',name='Show',exact=True).click()
         dialog.get_by_role('button',name='Play',exact=True).click()
         dialog.get_by_role('button',name='Minimize preview',exact=True).click()

@@ -9,14 +9,13 @@ function runInjections() {
     if (document.hidden || kmhCaching) return;
     const discussion = /^\/beatmapsets\/\d+\/discussion(?:\/|$)/.test(location.pathname);
     const beatmapPage = /^\/beatmapsets\/\d+(?:\/discussion(?:\/|$)|\/?$)/.test(location.pathname);
-    window.KmhMotion?.reconcile(discussion);
+    document.documentElement.toggleAttribute('data-kmh-reduce-motion', window.modHelperSettings?.reduceMotion === true);
+    window.KmhMotion?.reconcile(discussion, beatmapPage ? location.pathname.split('/')[2] : undefined);
     try {
         window.KmhDiscussionAppearance?.reconcile(discussion);
-        window.KmhSavedThreads?.reconcile(discussion);
     } catch (error) { console.error('Modding Helper discussion appearance:', error); }
     if (!discussion) {
         window.KmhBeatmapToolkit?.reconcile();
-        window.KmhModSnippets?.close?.();
         window.KmhTour?.stop?.(false);
         // Body-mounted popovers must not survive leaving the discussion view.
         window.KmhLinkPreview?.disposeAll?.();
@@ -24,9 +23,12 @@ function runInjections() {
         window.Kmh111Download?.reconcile?.();
         ensureHelperEntry();
         window.KmhWorkspace?.scan(); 
+        window.KmhPostTranslation?.reconcile();
         kmhOutsideDiscussion = true;
         document.querySelectorAll(kmhUISelector).forEach(node => node.hidden = true);
-        if (!beatmapPage) document.querySelector('#mod-helper-settings-modal .kmh-settings-close')?.click();
+        if (!beatmapPage && !window.KmhTranslation.kinds(location.pathname).length) {
+            document.querySelector('#mod-helper-settings-modal .kmh-settings-close')?.click();
+        }
         return;
     }
     if (kmhOutsideDiscussion) document.querySelectorAll(kmhUISelector).forEach(node => node.hidden = false);
@@ -54,6 +56,7 @@ function runInjections() {
         else { document.querySelectorAll('.rc-lens-btn').forEach(node => node.remove()); document.getElementById('custom-rc-panel')?.remove(); }
          window.KmhWorkspace?.scan();
          window.KmhSyncQuickToggles?.();
+         window.KmhPostTranslation?.reconcile();
     } catch (error) { console.error('Modding Helper:', error); }
 }
 function scheduleInjections() {
@@ -74,7 +77,7 @@ new MutationObserver(records => {
             return record.target.parentElement?.closest('.osu-md--discussions, .beatmap-discussion-post__actions') &&
                 !record.target.parentElement.closest('[data-kmh-code-copy]');
         }
-        return !record.target.closest?.('.kmh-editor-actions, .custom-metadata-block, #custom-beatmap-advanced-stats, #custom-rc-panel, .kmh-markdown-preview, .kmh-mod-workspace, .kmh-workspace-launcher, .kmh-related, .kmh-draft-bar, .kmh-image-popup, .kmh-inline-mirror, .kmh-md-portal, #mod-helper-settings-modal, .kmh-tour-shade, .kmh-tour-outline, .kmh-tour-bubble, .kmh-linked-preview, .kmh-attachments-inline, .kmh-review-workspace, .kmh-attachment-gallery-backdrop, .kmh-preview-lightbox, .kmh-reply-tools, .kmh-bookmark-dialog, .kmh-mod-snippets, .kmh-beatmap-toolkit, #kmh-upload-status-toast, [data-kmh-code-copy], [data-kmh-code-status], .kmh-discussion-link-icon');
+        return !record.target.closest?.('.kmh-editor-actions, .custom-metadata-block, #custom-beatmap-advanced-stats, #custom-rc-panel, .kmh-markdown-preview, .kmh-mod-workspace, .kmh-workspace-launcher, .kmh-related, .kmh-draft-bar, .kmh-image-popup, .kmh-inline-mirror, .kmh-md-portal, #mod-helper-settings-modal, .kmh-tour-shade, .kmh-tour-outline, .kmh-tour-bubble, .kmh-linked-preview, .kmh-attachments-inline, .kmh-review-workspace, .kmh-attachment-gallery-backdrop, .kmh-preview-lightbox, .kmh-reply-tools, .kmh-beatmap-toolkit, #kmh-upload-status-toast, [data-kmh-code-copy], [data-kmh-code-status], .kmh-discussion-link-icon');
     })) scheduleInjections();
 }).observe(document.documentElement, {
     childList: true, subtree: true, attributes: true, characterData: true,
@@ -85,9 +88,8 @@ document.addEventListener('turbo:before-cache', () => {
     clearTimeout(kmhInjectionTimer);
     kmhInjectionTimer = null;
     window.KmhBeatmapToolkit?.beforeCache();
+    window.KmhPostTranslation?.clear();
     window.KmhDiscussionAppearance?.reconcile(false);
-    window.KmhSavedThreads?.reconcile(false);
-    window.KmhModSnippets?.close?.();
     window.KmhWorkspace?.close?.();
     window.KmhLinkPreview?.disposeAll?.();
     window.Kmh111Popover?.close?.();
@@ -99,7 +101,6 @@ document.addEventListener('turbo:load', () => { kmhCaching = false; scheduleInje
 window.addEventListener('popstate', scheduleInjections);
 window.addEventListener('hashchange', scheduleInjections);
 window.addEventListener('mod-helper-settings-changed', scheduleInjections);
-window.addEventListener('kmh-saved-threads-changed', scheduleInjections);
 window.addEventListener('mod-helper-osu-auth-changed', () => { document.querySelector('.custom-metadata-block')?.remove(); scheduleInjections(); });
 window.addEventListener('focus', resumeInjections);
 window.addEventListener('pageshow', () => { kmhCaching = false; resumeInjections(); });

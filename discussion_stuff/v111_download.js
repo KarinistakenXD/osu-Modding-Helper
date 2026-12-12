@@ -52,7 +52,7 @@
   const trigger=$('button','kmh111-dl-toggle');trigger.type='button';trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','kmh111-download-popover');trigger.setAttribute('title','More download and export options');trigger.setAttribute('aria-label','More download and export options');trigger.innerHTML='<span class="fas fa-plus" aria-hidden="true"></span>';
   wrap.id='kmh111-download-popover';wrap.dataset.kmhSetId=String(set.id);
   trigger.onclick=()=>window.Kmh111Popover?.show?.(trigger,wrap,{preferred:'side'});
-  downloadButton.insertAdjacentElement('afterend',trigger);
+  downloadButton.parentElement.append(trigger);
   if(downloadButton?.classList.contains('custom-download-btn'))downloadButton.parentElement.classList.add('kmh111-has-download-toggle');
   return {wrap,trigger};
  }
@@ -79,11 +79,14 @@
    clearMenu();
    return;
   }
-  const next=button.nextElementSibling;
+  const next=button.parentElement.querySelector(':scope > .kmh111-dl-toggle');
   // Turbo can restore a clone of our trigger without its click handler.
   const matching=next?.matches(`.kmh111-dl-toggle[data-set-id="${id}"]`) && typeof next.onclick === 'function' ? next : null;
   clearMenu(matching);
-  if (matching) return;
+  if (matching) {
+   if (button.parentElement.lastElementChild !== matching) button.parentElement.append(matching);
+   return;
+  }
   const {trigger}=buildMenu(set,button);
   trigger.dataset.setId=String(id);
   if (!button.parentElement.classList.contains('kmh111-download-action-row')) {

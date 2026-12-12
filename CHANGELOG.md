@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.4.1a (alpha)
+
+- Added in-place AI translation for modposts, forum posts, beatmap descriptions, and comments. The original wording is one click away. Links, timestamps, buttons, and code stay in the post.
+- Added OpenRouter and direct Google Gemini setup to the extension’s Translation settings.
+- Moved the download options button to the end of the download row and aligned it with the native buttons.
+- Removed Saved modpost text and Save for recheck. Added dialog and button motion with reduced-motion support, and gave the beatmap preview more room to move vertically.
+- Added sliding selection indicators, a slide-down reply reveal, dialog exit fades, and a Reduce motion switch in Appearance.
+
+The reply box expansion passed the Chromium fixture, but the maintainer still saw it open instantly in their browser.
+
 ## v1.1.4
 
 ### Added
